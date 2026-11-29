@@ -38,21 +38,24 @@ lab-verify/
 ├── docs/
 │   └── ARCHITECTURE_AND_HISTORY.md       # Deep technical profile (Object, Data, Model, History)
 ├── lean/
-│   ├── LabVerifyLean.lean                # Machine-checked L4 SQL, proof & MCP firewall invariants (Lean 4.36.0)
-│   ├── Main.lean                         # lab-verify-lean CLI (--self-check, --batch-tsv)
+│   ├── LabVerifyLean.lean                # Machine-checked L4 SQL, proof, MCP & HW interlock invariants (Lean 4.36.0)
+│   ├── Main.lean                         # lab-verify-lean CLI (--self-check, --batch-tsv MCP & HW)
 │   ├── lakefile.toml                     # Lake package manifest
 │   └── lean-toolchain                    # leanprover/lean4:v4.36.0
 ├── results/
-│   └── ehrsql_2024_real.json             # Measured real MIMIC-IV Demo v2.2 EHRSQL-2024 & BIRD Mini-Dev report
+│   ├── ehrsql_2024_real.json             # Measured real MIMIC-IV Demo v2.2 EHRSQL-2024 & BIRD Mini-Dev report
+│   └── r09_interlock_squeeze.json        # 10,000-case hardware fault-injection & sub-50us latency squeeze report
 ├── schema/
 │   └── candidates.schema.json            # Strict JSON Schema for SQL candidate benchmarks
 ├── scripts/
+│   ├── bench_r09_interlock.py            # 10,000-case adversarial HW fault-injection & latency benchmark
 │   ├── check_catalog.py                  # Automated SPDX, eval_only/training & markdown URL validator
 │   ├── fetch_open_benchmarks.py          # On-demand fetcher & smoke verifier for 2024-2026 SQL/Lean suites
 │   └── run_ehrsql_real.py                # Cross-platform MIMIC-IV Demo v2.2 builder & real EHRSQL-2024 runner
 ├── src/lab_verify/
 │   ├── __init__.py                       # Unified verify() entry point and public API
 │   ├── cli.py                            # CLI (--sql, --lean, --protocol, mcp-mint, mcp-verify)
+│   ├── fast_interlock.py                 # Sub-50us FastHardwareInterlock + NumPy/PyTorch SIMD batch verifier
 │   ├── lean_gate.py                      # Fail-closed Lean 4 compiler, #print axioms & leanchecker gate
 │   ├── mcp_gate.py                       # Fail-closed lean-mcp/v1 capability minting & stateful gate
 │   ├── open_benchmarks.py                # BIRD/Spider2/EHRSQL SQLite & LeanWorkbook/PutnamBench/ProofNet adapters
@@ -65,6 +68,7 @@ lab-verify/
 │   ├── test_community_extensions.py      # Firewall & mutant-SQL counterexample benchmark tests
 │   ├── test_mcp_runtime_gate.py          # Zero-trust lean-mcp/v1 envelope, deferral & CLI test suite
 │   ├── test_open_datasets_2026.py        # Catalog, live Lean 4 compilation, & EHRSQL real report tests
+│   ├── test_r09_hw_interlock.py          # 10,000-case HW safety interlock, SIMD batch, & Lean parity tests
 │   └── test_sql_gate.py                  # Unit & adversarial SQL/Lean/protocol red-team test suite
 ├── autolab_wire.py                       # Layer L4 autolab-wire/v1 node & stepbot capability minter
 ├── LICENSE                               # MIT License
@@ -168,6 +172,17 @@ lab-verify --lean lean/LabVerifyLean.lean --leanchecker
 # Requires non-empty LEAN_MCP_SECRET_KEY (and distinct LEAN_MCP_SUPERVISOR_SECRET_KEY for frontier co-signs)
 lab-verify mcp-mint --protocol run_script.py --state mcp_state.json --secret-key "$LEAN_MCP_SECRET_KEY" -o envelope.json
 lab-verify mcp-verify envelope.json --protocol run_script.py --state mcp_state.json --mutates-deck-state --secret-key "$LEAN_MCP_SECRET_KEY" --json
+```
+
+## Sub-50us Real-Time Hardware Safety Interlock (`src/lab_verify/fast_interlock.py`)
+
+`FastHardwareInterlock` and `check_hardware_command_interlock` implement a zero-allocation `1 kHz`-capable physical robot safety gate (`> 120,000 cmds/sec`, `< 20 us` p99 single-command latency; `> 2.0M cmds/sec` in vectorized `NumPy` SoA SIMD mode) aligned 1-to-1 with `LabVerifyLean.checkHardwareInterlock` (`lean/LabVerifyLean.lean`) in exact integer permille arithmetic (`1 uL = 1,000 nL`, `1 C = 1,000 mC`, `1 kPa = 1,000 Pa`, `1 mA = 1,000 uA`):
+
+- **Physical & Chemical Safety Interlocks**: Stale sensor heartbeat watchdog (`now_ms - last_heartbeat_ms > max_stale_ms -> SAFE_HOLD`), incompatible chemical reactivity bitmask (`strong acid + cyanide/azide/hypochlorite`, `piranha/oxidizer + organic solvent`, `alkali metal/hydride + aqueous/acid -> BLOCK`), thermal/pressure/motor-current runaway bounds, optical tip-drop/overflow/aspirate-from-empty guards, and fail-closed `NaN` / `Inf` / negative-volume / uncalibrated-axis rejection.
+- **10,000-Case Fault-Injection Suite (`scripts/bench_r09_interlock.py`, `results/r09_interlock_squeeze.json`)**: `100.0%` hazard catch rate (`6,000 / 6,000` caught, `0` false negatives), `0` false positives across `4,000` nominal commands, and `10,000 / 10,000` live parity with compiled `lab-verify-lean --batch-tsv`.
+
+```bash
+python scripts/bench_r09_interlock.py
 ```
 
 ## 15-Repository Auto-Lab Wire Contract (`autolab-wire/v1`)

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache
 import hashlib
 import hmac
 import json
@@ -286,11 +288,21 @@ def generate_ed25519_keypair(*, as_hex: bool = True) -> tuple[str, str] | tuple[
     return priv_raw, pub_raw
 
 
+@lru_cache(maxsize=256)
+def _cached_crypto_privkey(seed: bytes) -> Any:
+    return _CryptoEd25519PrivateKey.from_private_bytes(seed)
+
+
+@lru_cache(maxsize=256)
+def _cached_crypto_pubkey(pub_raw: bytes) -> Any:
+    return _CryptoEd25519PublicKey.from_public_bytes(pub_raw)
+
+
 def ed25519_public_key_from_private(private_key: Any, *, as_hex: bool = True) -> str | bytes:
     """Derive the 32-byte Ed25519 public verifying key from a private key."""
     seed = _normalize_ed25519_private_bytes(private_key)
     if _HAS_CRYPTOGRAPHY:
-        pub_raw = _CryptoEd25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(
+        pub_raw = _cached_crypto_privkey(seed).public_key().public_bytes(
             encoding=_CryptoEncoding.Raw,
             format=_CryptoPublicFormat.Raw,
         )
@@ -303,7 +315,7 @@ def ed25519_sign(private_key: Any, message: bytes) -> str:
     """Sign `message` with an Ed25519 private key and return a 128-character hex signature."""
     seed = _normalize_ed25519_private_bytes(private_key)
     if _HAS_CRYPTOGRAPHY:
-        sig = _CryptoEd25519PrivateKey.from_private_bytes(seed).sign(message)
+        sig = _cached_crypto_privkey(seed).sign(message)
     else:
         sig = _pure_ed25519_sign(seed, message)
     return sig.hex()
@@ -326,7 +338,7 @@ def ed25519_verify(public_key: Any, message: bytes, signature_hex: str | bytes) 
 
     if _HAS_CRYPTOGRAPHY:
         try:
-            _CryptoEd25519PublicKey.from_public_bytes(pub_raw).verify(sig_raw, message)
+            _cached_crypto_pubkey(pub_raw).verify(sig_raw, message)
             return True
         except (_CryptoInvalidSignature, ValueError):
             return False
@@ -425,6 +437,32 @@ def verify_supervisor_cosignature(
     return ed25519_verify(supervisor_public_key, msg, signature_hex)
 
 
+@lru_cache(maxsize=256)
+def _cached_hmac_ctx(key_bytes: bytes) -> hmac.HMAC:
+    return hmac.new(key_bytes, digestmod=hashlib.sha256)
+
+
+def _looks_like_inline_protocol_str(s: str) -> bool:
+    if "\n" in s or "\r" in s:
+        return True
+    stripped = s.lstrip()
+    return stripped.startswith(("{", "[", "metadata", "from ", "import ", "def ", "#"))
+
+
+@lru_cache(maxsize=2048)
+def _cached_inline_protocol_sha256(protocol_str: str) -> str:
+    stripped = protocol_str.strip()
+    if "\n" not in protocol_str and _HEX64_RE.match(stripped):
+        return stripped.lower()
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed_json = json.loads(stripped)
+            return hashlib.sha256(_canonical_json_bytes(parsed_json)).hexdigest()
+        except json.JSONDecodeError:
+            pass
+    return hashlib.sha256(protocol_str.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
+
 def compute_supervisor_hmac(
     supervisor_secret_key: str | bytes,
     *,
@@ -440,7 +478,9 @@ def compute_supervisor_hmac(
         protocol_sha256=protocol_sha256,
         envelope_bounds=envelope_bounds,
     )
-    return hmac.new(_secret_bytes(supervisor_secret_key), msg, hashlib.sha256).hexdigest()
+    ctx = _cached_hmac_ctx(_secret_bytes(supervisor_secret_key)).copy()
+    ctx.update(msg)
+    return ctx.hexdigest()
 
 
 def compute_envelope_hmac(
@@ -449,7 +489,9 @@ def compute_envelope_hmac(
 ) -> str:
     """Compute canonical hex HMAC-SHA256 over all envelope fields except `hmac_sha256`."""
     body = {k: v for k, v in payload.items() if k != "hmac_sha256"}
-    return hmac.new(_secret_bytes(secret_key), _canonical_json_bytes(body), hashlib.sha256).hexdigest()
+    ctx = _cached_hmac_ctx(_secret_bytes(secret_key)).copy()
+    ctx.update(_canonical_json_bytes(body))
+    return ctx.hexdigest()
 
 
 def compute_protocol_sha256(
@@ -468,20 +510,15 @@ def compute_protocol_sha256(
         return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 
     if isinstance(protocol_payload, str):
-        if "\n" not in protocol_payload and _HEX64_RE.match(protocol_payload.strip()):
-            return protocol_payload.strip().lower()
-        if "\n" not in protocol_payload:
-            candidate = Path(protocol_payload)
-            if candidate.exists() and candidate.is_file():
-                return compute_protocol_sha256(candidate)
+        if _looks_like_inline_protocol_str(protocol_payload):
+            return _cached_inline_protocol_sha256(protocol_payload)
         stripped = protocol_payload.strip()
-        if stripped.startswith(("{", "[")):
-            try:
-                parsed_json = json.loads(stripped)
-                return hashlib.sha256(_canonical_json_bytes(parsed_json)).hexdigest()
-            except json.JSONDecodeError:
-                pass
-        return hashlib.sha256(protocol_payload.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+        if _HEX64_RE.match(stripped):
+            return stripped.lower()
+        candidate = Path(protocol_payload)
+        if candidate.exists() and candidate.is_file():
+            return compute_protocol_sha256(candidate)
+        return _cached_inline_protocol_sha256(protocol_payload)
 
     if isinstance(protocol_payload, (Mapping, Sequence)):
         return hashlib.sha256(_canonical_json_bytes(protocol_payload)).hexdigest()
@@ -691,10 +728,12 @@ def _infer_static_proof_and_bounds(
     elif isinstance(protocol, bytes):
         text = protocol.decode("utf-8")
     elif isinstance(protocol, str):
-        if "\n" not in protocol and Path(protocol).exists() and Path(protocol).is_file():
-            return _infer_static_proof_and_bounds(
-                Path(protocol), max_transfer_ul_limit=max_transfer_ul_limit
-            )
+        if not _looks_like_inline_protocol_str(protocol):
+            cand_p = Path(protocol)
+            if cand_p.exists() and cand_p.is_file():
+                return _infer_static_proof_and_bounds(
+                    cand_p, max_transfer_ul_limit=max_transfer_ul_limit
+                )
         stripped = protocol.strip()
         if not stripped or _HEX64_RE.match(stripped):
             return False, default_bounds
@@ -708,18 +747,33 @@ def _infer_static_proof_and_bounds(
     else:
         return _check_structured(protocol)
 
-    # Compiled Opentrons Python API v2 script AST check
+    ok, slots_t, rep_vol, api_lvl = _cached_opentrons_script_bounds(text, max_transfer_ul_limit)
+    if not ok and rep_vol < 0.0:
+        return False, default_bounds
+    return ok, {
+        "deck_slots": list(slots_t),
+        "max_transfer_ul": rep_vol,
+        "api_level": api_lvl,
+    }
+
+
+@lru_cache(maxsize=2048)
+def _cached_opentrons_script_bounds(
+    text: str,
+    max_transfer_ul_limit: float | None,
+) -> tuple[bool, tuple[int | str, ...], float, str]:
+    """Compiled & LRU-cached Opentrons Python API v2 AST safety and volume-bounds inspector."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
-        return False, default_bounds
+        return False, (), -1.0, "2.16"
 
     for any_node in ast.walk(tree):
         if isinstance(any_node, ast.Call):
             if isinstance(any_node.func, ast.Name) and any_node.func.id in _FORBIDDEN_PYTHON_CALLS:
-                return False, default_bounds
+                return False, (), -1.0, "2.16"
             if isinstance(any_node.func, ast.Attribute) and any_node.func.attr in _FORBIDDEN_PYTHON_CALLS:
-                return False, default_bounds
+                return False, (), -1.0, "2.16"
 
     api_level = "2.16"
     has_run = False
@@ -732,7 +786,7 @@ def _infer_static_proof_and_bounds(
     for node in tree.body:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             if not _is_safe_top_level_import(node):
-                return False, default_bounds
+                return False, (), -1.0, "2.16"
             continue
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -744,12 +798,12 @@ def _infer_static_proof_and_bounds(
                         if isinstance(meta, dict) and isinstance(meta.get("apiLevel"), str):
                             api_level = meta["apiLevel"]
                     except ValueError:
-                        return False, default_bounds
+                        return False, (), -1.0, "2.16"
         elif isinstance(node, ast.FunctionDef) and node.name == "run":
             has_run = True
             for sub in ast.walk(node):
                 if isinstance(sub, (ast.Import, ast.ImportFrom)):
-                    return False, default_bounds
+                    return False, (), -1.0, "2.16"
                 if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
                     attr = sub.func.attr
                     if attr == "load_labware" and len(sub.args) >= 2:
@@ -805,18 +859,15 @@ def _infer_static_proof_and_bounds(
     if max_vol > effective_ceiling + 1e-9:
         volumes_valid = False
 
-    sorted_slots = sorted(slots, key=lambda x: (0, x) if isinstance(x, int) else (1, str(x)))
+    sorted_slots = tuple(
+        sorted(slots, key=lambda x: (0, x) if isinstance(x, int) else (1, str(x)))
+    )
     reported_max_vol = (
         float(max_vol)
         if (volumes_valid and max_vol > 0)
         else min(300.0, effective_ceiling)
     )
-    bounds = {
-        "deck_slots": sorted_slots,
-        "max_transfer_ul": reported_max_vol,
-        "api_level": api_level,
-    }
-    return (has_run and volumes_valid), bounds
+    return (has_run and volumes_valid), sorted_slots, reported_max_vol, api_level
 
 
 @dataclass(frozen=True)
@@ -897,12 +948,14 @@ class LeanMcpEnvelope:
     def from_dict(cls, raw: Mapping[str, Any]) -> LeanMcpEnvelope:
         if not isinstance(raw, Mapping):
             raise ValueError("MCP envelope must be a JSON object")
-        missing = sorted(_REQUIRED_ENVELOPE_KEYS - set(raw.keys()))
-        if missing:
-            raise ValueError(f"MCP envelope missing required field(s): {', '.join(missing)}")
-        extra = sorted(set(raw.keys()) - _ALL_ALLOWED_ENVELOPE_KEYS)
-        if extra:
-            raise ValueError(f"MCP envelope contains unknown field(s): {', '.join(extra)}")
+        rk = raw.keys()
+        if not (_REQUIRED_ENVELOPE_KEYS <= rk <= _ALL_ALLOWED_ENVELOPE_KEYS):
+            missing = sorted(_REQUIRED_ENVELOPE_KEYS - set(rk))
+            if missing:
+                raise ValueError(f"MCP envelope missing required field(s): {', '.join(missing)}")
+            extra = sorted(set(rk) - _ALL_ALLOWED_ENVELOPE_KEYS)
+            if extra:
+                raise ValueError(f"MCP envelope contains unknown field(s): {', '.join(extra)}")
 
         schema_version = raw["schema_version"]
         tool_name = raw["tool_name"]
@@ -2076,7 +2129,7 @@ class LeanMcpGate:
             raise ValueError("secret_key and supervisor_secret_key must be distinct keys")
 
         self.current_deck_epoch: int = initial_deck_epoch
-        self._nonce_order: list[str] = []
+        self._nonce_order: deque[str] = deque()
         self.consumed_nonces: set[str] = set()
         self.deferred_daytime_queue: list[LeanMcpEnvelope] = []
         self.deferred_wire_packets: dict[str, dict[str, Any]] = {}
@@ -2097,7 +2150,7 @@ class LeanMcpGate:
 
     def _sync_from_state(self, st: McpStateData) -> None:
         self.current_deck_epoch = st.current_deck_epoch
-        self._nonce_order = list(st.consumed_nonces_order)
+        self._nonce_order = deque(st.consumed_nonces_order)
         self.consumed_nonces = set(self._nonce_order)
         self.deferred_daytime_queue = list(st.deferred_daytime_queue)
         self.deferred_wire_packets = dict(st.deferred_wire_packets)
@@ -2107,7 +2160,7 @@ class LeanMcpGate:
             self._nonce_order.append(nonce)
             self.consumed_nonces.add(nonce)
             while len(self._nonce_order) > self.max_consumed_nonces:
-                evicted = self._nonce_order.pop(0)
+                evicted = self._nonce_order.popleft()
                 self.consumed_nonces.discard(evicted)
 
     def mint(
@@ -2254,6 +2307,9 @@ class LeanMcpGate:
         eff_sup_secret = (
             self._supervisor_secret_key if supervisor_secret_key is None else supervisor_secret_key
         )
+        parsed_cached: LeanMcpEnvelope | None = (
+            envelope if isinstance(envelope, LeanMcpEnvelope) else None
+        )
         verdict = verify_mcp_envelope(
             envelope,
             secret_key=self._secret_key,
@@ -2276,14 +2332,14 @@ class LeanMcpGate:
 
         if verdict.passed:
             if not stateless_dry_run:
-                parsed = self._parse_envelope(envelope)
+                parsed = parsed_cached or self._parse_envelope(envelope)
                 self._record_in_memory_nonce(parsed.nonce)
                 if mutates_deck_state:
                     self.current_deck_epoch += 1
             return verdict
 
         if defer_unsigned_frontier and verdict.layer == "mcp_proof_or_cosigned_exception":
-            parsed = self._parse_envelope(envelope)
+            parsed = parsed_cached or self._parse_envelope(envelope)
             if parsed.is_frontier_exception and not parsed.human_supervisor_signed:
                 if not stateless_dry_run:
                     if all(item.nonce != parsed.nonce for item in self.deferred_daytime_queue):

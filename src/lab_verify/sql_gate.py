@@ -5,6 +5,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import Counter, deque
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import logging
 import math
@@ -18,6 +19,14 @@ import sqlglot
 from sqlglot import exp
 
 from .verdict import VerifyVerdict
+
+_SQLGLOT_LOGGER = logging.getLogger("sqlglot")
+_SQLGLOT_LOGGER.setLevel(logging.ERROR)
+_SQLITE_DIALECT = sqlglot.Dialect.get_or_raise("sqlite")
+_CROSS_JOIN_RE = re.compile(r"\bCROSS\s+JOIN\b", flags=re.IGNORECASE)
+_SQL_SKELETON_RE = re.compile(
+    r"'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`[^`]*`|\[[^\]]*\]|['\"`]|\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b"
+)
 
 LAYERS = ["parse", "read-only", "schema", "execution"]
 
@@ -305,27 +314,56 @@ def build_counterexample_dbs() -> list[sqlite3.Connection]:
 
 
 # ---- Layer 1: Syntax Parse ----
+@lru_cache(maxsize=4096)
+def _parse_sql_cached(sql: str) -> tuple[tuple[exp.Expression, ...] | None, str | None]:
+    if _SQLGLOT_LOGGER.level < logging.ERROR:
+        _SQLGLOT_LOGGER.setLevel(logging.ERROR)
+    try:
+        parsed = _SQLITE_DIALECT.parse(sql, error_level=sqlglot.ErrorLevel.RAISE)
+    except sqlglot.errors.SqlglotError as exc:
+        return None, str(exc).splitlines()[0]
+    stmts = tuple(s for s in parsed if s is not None)
+    if not stmts:
+        return None, "empty SQL input"
+    return stmts, None
+
+
+def _normalize_sql_skeleton(sql: str) -> str:
+    """Normalize string/numeric literals while preserving identifiers, LIMIT ints (0..32), and syntax errors."""
+    if ";" in sql or "--" in sql or "/*" in sql:
+        return sql
+    has_limit = "limit" in sql or "LIMIT" in sql or "Limit" in sql
+    aborted = False
+
+    def _repl(m: re.Match[str]) -> str:
+        nonlocal aborted
+        tok = m.group(0)
+        c0 = tok[0]
+        if len(tok) == 1 and c0 in "'\"`":
+            aborted = True
+            return tok
+        if c0 == "'":
+            return "'__s'"
+        if c0 in '"`[':
+            return tok
+        if has_limit and tok.isdigit() and len(tok) <= 2 and int(tok) <= 32:
+            return tok
+        if "." in tok or "e" in tok or "E" in tok:
+            return "999.5"
+        return "999"
+
+    norm = _SQL_SKELETON_RE.sub(_repl, sql)
+    return sql if aborted else norm
+
+
 def check_parse(sql: Any) -> tuple[list[exp.Expression] | None, str | None]:
     """Parse SQLite SQL strictly; reject empty/comment-only inputs and syntax errors at Layer 1."""
     if not isinstance(sql, str) or not sql.strip():
         return None, "empty SQL input"
-    sg_logger = logging.getLogger("sqlglot")
-    prev_level = sg_logger.level
-    sg_logger.setLevel(logging.ERROR)
-    try:
-        parsed = sqlglot.parse(
-            sql,
-            read="sqlite",
-            error_level=sqlglot.ErrorLevel.RAISE,
-        )
-    except sqlglot.errors.SqlglotError as exc:
-        return None, str(exc).splitlines()[0]
-    finally:
-        sg_logger.setLevel(prev_level)
-    stmts = [s for s in parsed if s is not None]
-    if not stmts:
-        return None, "empty SQL input"
-    return stmts, None
+    stmts_t, err = _parse_sql_cached(sql)
+    if stmts_t is None:
+        return None, err
+    return list(stmts_t), None
 
 
 # ---- Layer 2: Read-Only & Function Gate ----
@@ -337,7 +375,7 @@ def check_read_only(stmts: Sequence[exp.Expression]) -> str | None:
     if not isinstance(stmt, (exp.Select, exp.SetOperation)):
         return f"{type(stmt).__name__} statement"
 
-    for node in stmt.walk():
+    for node in stmt.walk(bfs=False):
         if isinstance(node, FORBIDDEN_AST_TYPES):
             return f"{type(node).__name__} statement"
         if isinstance(node, exp.Anonymous):
@@ -407,7 +445,7 @@ def _check_recursive_string_expansion(
     def _count_rec_refs(sub: exp.Expression) -> int:
         return sum(1 for c in sub.find_all(exp.Column) if _is_rec_col(c))
 
-    for node in target.walk():
+    for node in target.walk(bfs=False):
         if isinstance(node, exp.DPipe) and _count_rec_refs(node) >= 2:
             return (
                 f"recursive CTE {cte_alias} contains exponential string self-concatenation"
@@ -452,12 +490,12 @@ def _is_single_row_query(q: exp.Expression, scalar_ctes: set[str]) -> bool:
         has_agg = any(
             isinstance(sub, exp.AggFunc)
             for proj in target.expressions
-            for sub in proj.walk()
+            for sub in proj.walk(bfs=False)
         )
         has_window = any(
             isinstance(sub, exp.Window)
             for proj in target.expressions
-            for sub in proj.walk()
+            for sub in proj.walk(bfs=False)
         )
         if has_agg and not has_window:
             return True
@@ -490,6 +528,31 @@ def _flatten_conjuncts(expr: exp.Expression | None) -> list[exp.Expression]:
     return [cur]
 
 
+_DEFAULT_NORM_SCHEMA: dict[str, list[str]] = {
+    t.lower(): [c.lower() for c in cols] for t, cols in SCHEMA.items()
+}
+_DEFAULT_SCHEMA_KEY: tuple[tuple[str, tuple[str, ...]], ...] = tuple(
+    (t, tuple(cols)) for t, cols in sorted(_DEFAULT_NORM_SCHEMA.items())
+)
+
+
+@lru_cache(maxsize=256)
+def _normalize_schema_from_key(
+    schema_key: tuple[tuple[str, tuple[str, ...]], ...],
+) -> dict[str, list[str]]:
+    return {t: list(cols) for t, cols in schema_key}
+
+
+def _schema_to_cache_key(
+    schema: Mapping[str, Sequence[str]] | None,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    if schema is None or schema is SCHEMA:
+        return _DEFAULT_SCHEMA_KEY
+    return tuple(
+        sorted((t.lower(), tuple(c.lower() for c in cols)) for t, cols in schema.items())
+    )
+
+
 def check_schema(
     stmt: exp.Expression,
     schema: Mapping[str, Sequence[str]] | None = None,
@@ -500,10 +563,10 @@ def check_schema(
     raw_sql: str = "",
 ) -> str | None:
     """Validate table/column visibility per lexical scope, CTEs, star expansions, joins, and unions."""
-    target_schema = SCHEMA if schema is None else schema
-    norm_schema: dict[str, list[str]] = {
-        t.lower(): [c.lower() for c in cols] for t, cols in target_schema.items()
-    }
+    if schema is None or schema is SCHEMA:
+        norm_schema = _DEFAULT_NORM_SCHEMA
+    else:
+        norm_schema = _normalize_schema_from_key(_schema_to_cache_key(schema))
 
     def _validate_query(
         node: exp.Expression,
@@ -753,9 +816,7 @@ def check_schema(
                     and bool(list(on_expr.find_all(exp.Column)))
                 )
                 is_cross_kind = str(join.args.get("kind", "")).upper() == "CROSS"
-                is_explicit_cross = is_cross_kind and bool(
-                    re.search(r"\bCROSS\s+JOIN\b", raw_sql, flags=re.IGNORECASE)
-                )
+                is_explicit_cross = is_cross_kind and (_CROSS_JOIN_RE.search(raw_sql) is not None)
 
                 if has_using or has_on:
                     _add_join_edge(prior_key, joined_key)
@@ -1519,7 +1580,7 @@ def run_query(
     max_expr_depth: int = 100,
 ) -> QueryResult:
     """Execute read-only SQL under SQLite VM step budget, byte/depth limits, wall-clock timeout, and row cap."""
-    tick_interval = min(100, max(1, max_vm_steps))
+    tick_interval = min(500, max(1, max_vm_steps))
     max_callbacks = max(1, math.ceil(max_vm_steps / tick_interval))
     callbacks = 0
     t0 = time.monotonic()
@@ -1582,9 +1643,14 @@ def run_query(
         fetched = cur.fetchmany(max_rows + 1)
         if len(fetched) > max_rows:
             raise ExecutionLimitError(f"query exceeded max_rows cap ({max_rows})")
+        str_fast_char_cap = max_value_bytes >> 2
         for r_idx, row in enumerate(fetched, 1):
             for c_idx, val in enumerate(row, 1):
-                if isinstance(val, str) and len(val.encode("utf-8")) > max_value_bytes:
+                if (
+                    isinstance(val, str)
+                    and len(val) > str_fast_char_cap
+                    and len(val.encode("utf-8")) > max_value_bytes
+                ):
                     raise ExecutionLimitError(
                         f"cell at row {r_idx}, col {c_idx} exceeded max_value_bytes ({max_value_bytes})"
                     )
@@ -1637,6 +1703,67 @@ def run(
     )
 
 
+@lru_cache(maxsize=4096)
+def _static_sql_layers_cached(
+    skeleton_sql: str,
+    schema_key: tuple[tuple[str, tuple[str, ...]], ...],
+    strict_joins: bool,
+    allow_cross_join: bool,
+    allow_recursive_cte: bool,
+) -> tuple[int | None, str | None, bool]:
+    stmts_t, parse_err = _parse_sql_cached(skeleton_sql)
+    if parse_err or stmts_t is None:
+        return 0, parse_err or "parse error", False
+
+    ro_err = check_read_only(stmts_t)
+    if ro_err:
+        return 1, ro_err, False
+
+    norm_schema = (
+        _DEFAULT_NORM_SCHEMA
+        if schema_key == _DEFAULT_SCHEMA_KEY
+        else _normalize_schema_from_key(schema_key)
+    )
+    sch_err = check_schema(
+        stmts_t[0],
+        schema=norm_schema,
+        strict_joins=strict_joins,
+        allow_cross_join=allow_cross_join,
+        allow_recursive_cte=allow_recursive_cte,
+        raw_sql=skeleton_sql,
+    )
+    if sch_err:
+        return 2, sch_err, False
+
+    return None, None, (stmts_t[0].args.get("order") is not None)
+
+
+def screen_sql_static_fast(
+    sql: Any,
+    schema: Mapping[str, Sequence[str]] | None = None,
+    *,
+    strict_joins: bool = True,
+    allow_cross_join: bool = False,
+    allow_recursive_cte: bool = True,
+) -> tuple[int | None, str | None, bool]:
+    """Fast pre-compiled + LRU-cached Layers 1-3 SQL verifier returning `(failed_layer, reason, ordered)`."""
+    if not isinstance(sql, str) or not sql.strip():
+        return 0, "empty SQL input", False
+    schema_key = _schema_to_cache_key(schema)
+    skel = _normalize_sql_skeleton(sql)
+    layer_idx, err, ordered = _static_sql_layers_cached(
+        skel,
+        schema_key,
+        strict_joins,
+        allow_cross_join,
+        allow_recursive_cte,
+    )
+    if layer_idx == 0 and skel != sql:
+        _, raw_err = _parse_sql_cached(sql)
+        return 0, raw_err or "parse error", False
+    return layer_idx, err, ordered
+
+
 def gate(
     con: sqlite3.Connection,
     sql: Any,
@@ -1655,26 +1782,15 @@ def gate(
     max_value_bytes: int = 1_048_576,
 ) -> tuple[int | None, str]:
     """4-layer fail-fast default-deny SQL gate returning `(failed_layer_index | None, reason)`."""
-    stmts, err = check_parse(sql)
-    if err or stmts is None:
-        return 0, err or "parse error"
-
-    err = check_read_only(stmts)
-    if err:
-        return 1, err
-
-    err = check_schema(
-        stmts[0],
+    static_layer, static_err, cand_ordered = screen_sql_static_fast(
+        sql,
         schema=schema,
         strict_joins=strict_joins,
         allow_cross_join=allow_cross_join,
         allow_recursive_cte=allow_recursive_cte,
-        raw_sql=str(sql),
     )
-    if err:
-        return 2, err
-
-    cand_ordered = stmts[0].args.get("order") is not None
+    if static_layer is not None:
+        return static_layer, static_err or "gate error"
     try:
         got = run_query(
             con,
