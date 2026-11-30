@@ -4,6 +4,37 @@ from __future__ import annotations
 
 from typing import Any
 
+from .fast_interlock import (
+    ACTION_ALLOW,
+    ACTION_BLOCK,
+    ACTION_SAFE_HOLD,
+    ALLOW_DECISION,
+    CHEM_ALKALI_HYDRIDE,
+    CHEM_AQUEOUS,
+    CHEM_AZIDE,
+    CHEM_CYANIDE,
+    CHEM_HYPOCHLORITE,
+    CHEM_NONE,
+    CHEM_ORGANIC_SOLVENT,
+    CHEM_PIRANHA_OXIDIZER,
+    CHEM_STRONG_ACID,
+    CODE_ALLOW,
+    CODE_BLOCK,
+    CODE_SAFE_HOLD,
+    DEFAULT_INTERLOCK_POLICY,
+    PERMILLE_SCALE,
+    BatchInterlockResult,
+    FastHardwareInterlock,
+    FastMcpToken,
+    HardwareInterlockPolicy,
+    InterlockDecision,
+    NormalizedHardwarePacket,
+    check_chemical_compatibility,
+    check_hardware_command_interlock,
+    classify_reagent_mask,
+    is_incompatible_chemical_mask,
+    to_permille_int,
+)
 from .lean_gate import (
     ALLOWED_LEAN_AXIOMS,
     extract_lean_declarations,
@@ -97,6 +128,7 @@ from .sql_gate import (
     rows_equal,
     run,
     run_query,
+    screen_sql_static_fast,
     validate_candidates_schema,
     verify_sql,
 )
@@ -104,7 +136,7 @@ from .verdict import Verdict, VerifyVerdict
 
 
 def verify(domain: str, target: Any, **kwargs: Any) -> VerifyVerdict:
-    """Unified verification entry point across `'sql'`, `'lean'`, `'protocol'`, and `'mcp'` targets."""
+    """Unified verification entry point across `'sql'`, `'lean'`, `'protocol'`, `'mcp'`, and `'hardware'` targets."""
     key = domain.strip().lower()
     if key == "sql":
         con = kwargs.pop("con", None) or build_db()
@@ -115,31 +147,57 @@ def verify(domain: str, target: Any, **kwargs: Any) -> VerifyVerdict:
         return verify_protocol(target, **kwargs)
     if key == "mcp":
         return verify_mcp_envelope(target, **kwargs)
+    if key in ("hardware", "interlock", "hw"):
+        return check_hardware_command_interlock(target, **kwargs).to_verdict()
     raise ValueError(
-        f"unknown verification domain {domain!r} (expected 'sql', 'lean', 'protocol', or 'mcp')"
+        f"unknown verification domain {domain!r} (expected 'sql', 'lean', 'protocol', 'mcp', or 'hardware')"
     )
 
 
 __all__ = [
+    "ACTION_ALLOW",
+    "ACTION_BLOCK",
+    "ACTION_SAFE_HOLD",
     "ALLOWED_LEAN_AXIOMS",
+    "ALLOW_DECISION",
     "AUTH_MODE_ED25519",
     "AUTH_MODE_HMAC",
     "BatchGateEvaluator",
+    "BatchInterlockResult",
+    "CHEM_ALKALI_HYDRIDE",
+    "CHEM_AQUEOUS",
+    "CHEM_AZIDE",
+    "CHEM_CYANIDE",
+    "CHEM_HYPOCHLORITE",
+    "CHEM_NONE",
+    "CHEM_ORGANIC_SOLVENT",
+    "CHEM_PIRANHA_OXIDIZER",
+    "CHEM_STRONG_ACID",
+    "CODE_ALLOW",
+    "CODE_BLOCK",
+    "CODE_SAFE_HOLD",
+    "DEFAULT_INTERLOCK_POLICY",
     "DEFAULT_MCP_SECRET_KEY",
     "EXPERIMENTS",
     "ExecutionLimitError",
     "FORBIDDEN_SQLITE_FUNCTIONS",
     "FORBIDDEN_SYSTEM_TABLES",
+    "FastHardwareInterlock",
+    "FastMcpToken",
+    "HardwareInterlockPolicy",
     "INSTRUMENTS",
+    "InterlockDecision",
     "LAYERS",
     "LEAN_MCP_SCHEMA_VERSION",
     "LeanMcpEnvelope",
     "LeanMcpGate",
     "McpStateStore",
+    "NormalizedHardwarePacket",
     "OPEN_BENCHMARK_SPECS",
     "OpenBenchmarkSpec",
     "OpenLeanBenchmarkItem",
     "OpenSqlBenchmarkItem",
+    "PERMILLE_SCALE",
     "PropertyCheck",
     "QueryResult",
     "SAMPLES",
@@ -151,9 +209,12 @@ __all__ = [
     "build_db",
     "canonicalize_lean_statement",
     "cells_equal",
+    "check_chemical_compatibility",
+    "check_hardware_command_interlock",
     "check_parse",
     "check_read_only",
     "check_schema",
+    "classify_reagent_mask",
     "column_in_range",
     "compare_results",
     "compute_envelope_hmac",
@@ -171,6 +232,7 @@ __all__ = [
     "generate_ed25519_keypair",
     "get_open_benchmark_spec",
     "introspect_sqlite_schema",
+    "is_incompatible_chemical_mask",
     "list_open_benchmark_specs",
     "load_catalog_datasets",
     "load_lean_benchmark_items",
@@ -197,9 +259,11 @@ __all__ = [
     "run",
     "run_lablean_protocol_checker",
     "run_query",
+    "screen_sql_static_fast",
     "sign_supervisor_cosignature",
     "strip_lean_comments",
     "to_candidates_benchmark",
+    "to_permille_int",
     "unique_column",
     "validate_candidates_schema",
     "verify",

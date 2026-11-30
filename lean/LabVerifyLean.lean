@@ -401,4 +401,294 @@ private def cleanWireEnv : McpWireEnvelope :=
              leanProofValid := false, isFrontierException := true,
              humanSupervisorSign := true, nowSec := 1950 }).isSome == true
 
+/-! ## 4. Round 09: Physical Robot Hardware Safety Interlock (Integer Permille Arithmetic) -/
+
+inductive InterlockOutcome where
+  | allow    : InterlockOutcome
+  | safeHold : RegimeViolation → InterlockOutcome
+  | block    : RegimeViolation → InterlockOutcome
+  deriving DecidableEq, Repr
+
+def InterlockOutcome.isAllow : InterlockOutcome → Bool
+  | .allow => true
+  | _      => false
+
+def chemStrongAcid      : Nat := 1
+def chemCyanide         : Nat := 2
+def chemAzide           : Nat := 4
+def chemHypochlorite    : Nat := 8
+def chemPiranhaOxidizer : Nat := 16
+def chemOrganicSolvent  : Nat := 32
+def chemAlkaliHydride   : Nat := 64
+def chemAqueous         : Nat := 128
+
+/-- Incompatible chemical hazard matrix over combined source|dest reactivity bitmask:
+    1) strong acid (1) + cyanide/azide/hypochlorite (2|4|8 = 14) -> lethal/explosive gas
+    2) piranha/strong oxidizer (16) + organic solvent (32) -> runaway exotherm/detonation
+    3) alkali metal/hydride (64) + aqueous/strong acid (128|1 = 129) -> H2 ignition -/
+def hasChemicalHazardMask (combinedMask : Nat) : Bool :=
+  let acidGasHazard :=
+    decide ((combinedMask &&& 1) != 0) && decide ((combinedMask &&& 14) != 0)
+  let oxidizerSolventHazard :=
+    decide ((combinedMask &&& 16) != 0) && decide ((combinedMask &&& 32) != 0)
+  let alkaliWaterHazard :=
+    decide ((combinedMask &&& 64) != 0) && decide ((combinedMask &&& 129) != 0)
+  acidGasHazard || oxidizerSolventHazard || alkaliWaterHazard
+
+/-- Physical robot command packet in exact integer permille units
+    (1 uL = 1000 nL, 1 C = 1000 mC, 1 kPa = 1000 Pa, 1 mA = 1000 uA).
+    `opKind`: 0=non-liquid, 1=aspirate, 2=dispense, 3=transfer, 4=mix, 5=pick_up_tip, 6=drop_tip. -/
+structure HardwareInterlockPacket where
+  inputsFinite              : Bool := true
+  axesCalibrated            : Bool := true
+  opKind                    : Nat  := 3
+  tipAttached               : Bool := true
+  tipDroppedSensor          : Bool := false
+  allowWetDrop              : Bool := false
+  volumePermilleUl          : Int  := 100000
+  pipMinPermilleUl          : Int  := 1000
+  pipMaxPermilleUl          : Int  := 300000
+  pipCurrentPermilleUl      : Int  := 0
+  wellAvailPermilleUl       : Int  := 200000
+  wellCurrentPermilleUl     : Int  := 50000
+  wellMaxPermilleUl         : Int  := 300000
+  mixCycles                 : Int  := 1
+  chemCombinedMask          : Nat  := 0
+  tempPermilleC             : Int  := 25000
+  tempMinPermilleC          : Int  := 2000
+  tempMaxPermilleC          : Int  := 98000
+  pressurePermilleKpa       : Int  := 101300
+  pressureMinPermilleKpa    : Int  := 80000
+  pressureMaxPermilleKpa    : Int  := 135000
+  motorCurrentPermilleMa    : Int  := 450000
+  motorCurrentMaxPermilleMa : Int  := 1800000
+  sqlAndMcpOk               : Bool := true
+  nowMs                     : Int  := 1000
+  lastHeartbeatMs           : Int  := 950
+  maxStaleMs                : Int  := 250
+  deriving DecidableEq, Repr
+
+def tipStateValid (p : HardwareInterlockPacket) : Bool :=
+  match p.opKind with
+  | 1 | 2 | 3 | 4 => p.tipAttached && !p.tipDroppedSensor
+  | 5 => !p.tipAttached && !p.tipDroppedSensor
+  | 6 => p.tipAttached && !p.tipDroppedSensor && (decide (p.pipCurrentPermilleUl ≤ 0) || p.allowWetDrop)
+  | 0 => !p.tipDroppedSensor
+  | _ => false
+
+def volumeBoundsValid (p : HardwareInterlockPacket) : Bool :=
+  let baseNonNeg :=
+    decide (p.wellAvailPermilleUl ≥ 0 ∧ p.wellCurrentPermilleUl ≥ 0 ∧
+            p.pipCurrentPermilleUl ≥ 0 ∧ p.wellCurrentPermilleUl ≤ p.wellMaxPermilleUl ∧
+            p.pipCurrentPermilleUl ≤ p.pipMaxPermilleUl ∧ p.pipMinPermilleUl > 0 ∧
+            p.pipMinPermilleUl ≤ p.pipMaxPermilleUl ∧ p.wellMaxPermilleUl > 0)
+  let opVolOk :=
+    match p.opKind with
+    | 1 => decide (p.volumePermilleUl > 0 ∧
+                   p.pipMinPermilleUl ≤ p.volumePermilleUl ∧
+                   p.volumePermilleUl ≤ p.pipMaxPermilleUl ∧
+                   p.volumePermilleUl ≤ p.wellAvailPermilleUl ∧
+                   p.pipCurrentPermilleUl + p.volumePermilleUl ≤ p.pipMaxPermilleUl)
+    | 2 => decide (p.volumePermilleUl > 0 ∧
+                   p.pipMinPermilleUl ≤ p.volumePermilleUl ∧
+                   p.volumePermilleUl ≤ p.pipMaxPermilleUl ∧
+                   p.volumePermilleUl ≤ p.pipCurrentPermilleUl ∧
+                   p.wellCurrentPermilleUl + p.volumePermilleUl ≤ p.wellMaxPermilleUl)
+    | 3 => decide (p.volumePermilleUl > 0 ∧
+                   p.pipMinPermilleUl ≤ p.volumePermilleUl ∧
+                   p.volumePermilleUl ≤ p.pipMaxPermilleUl ∧
+                   p.volumePermilleUl ≤ p.wellAvailPermilleUl ∧
+                   p.wellCurrentPermilleUl + p.volumePermilleUl ≤ p.wellMaxPermilleUl ∧
+                   p.pipCurrentPermilleUl + p.volumePermilleUl ≤ p.pipMaxPermilleUl)
+    | 4 => decide (p.volumePermilleUl > 0 ∧
+                   p.pipMinPermilleUl ≤ p.volumePermilleUl ∧
+                   p.volumePermilleUl ≤ p.pipMaxPermilleUl ∧
+                   p.volumePermilleUl ≤ p.wellAvailPermilleUl ∧
+                   p.pipCurrentPermilleUl + p.volumePermilleUl ≤ p.pipMaxPermilleUl ∧
+                   1 ≤ p.mixCycles ∧ p.mixCycles ≤ 100)
+    | 0 | 5 | 6 => decide (p.volumePermilleUl ≥ 0)
+    | _ => false
+  baseNonNeg && opVolOk
+
+def thermalPressureCurrentValid (p : HardwareInterlockPacket) : Bool :=
+  decide (p.tempMinPermilleC ≤ p.tempPermilleC ∧ p.tempPermilleC ≤ p.tempMaxPermilleC ∧
+          p.pressureMinPermilleKpa ≤ p.pressurePermilleKpa ∧
+          p.pressurePermilleKpa ≤ p.pressureMaxPermilleKpa ∧
+          0 ≤ p.motorCurrentPermilleMa ∧
+          p.motorCurrentPermilleMa ≤ p.motorCurrentMaxPermilleMa)
+
+def watchdogFresh (p : HardwareInterlockPacket) : Bool :=
+  decide (p.lastHeartbeatMs ≥ 0 ∧ p.maxStaleMs ≥ 0 ∧
+          p.lastHeartbeatMs ≤ p.nowMs ∧
+          p.nowMs - p.lastHeartbeatMs ≤ p.maxStaleMs)
+
+def hardwareBlockChecks (p : HardwareInterlockPacket) : List (Bool × RegimeViolation) :=
+  [ (p.inputsFinite && decide (p.opKind ≤ 6),
+      { rule := "hw_nonfinite_or_corrupt_numeric",
+        detail := "NaN, Inf, non-numeric sensor payload, or unknown hardware op code" }),
+    (p.axesCalibrated,
+      { rule := "hw_uncalibrated_axis",
+        detail := "gantry or pipette axis is uncalibrated or not homed" }),
+    (tipStateValid p,
+      { rule := "hw_tip_state_fault",
+        detail := "missing tip, optical tip-drop fault, double pick-up, or wet tip drop" }),
+    (volumeBoundsValid p,
+      { rule := "hw_volume_bounds_fault",
+        detail := "negative/zero volume, pipette range violation, aspirate-from-empty, or well/barrel overflow" }),
+    (!hasChemicalHazardMask p.chemCombinedMask,
+      { rule := "hw_incompatible_chemical_mix",
+        detail := "incompatible chemical mixing hazard" }),
+    (thermalPressureCurrentValid p,
+      { rule := "hw_thermal_pressure_current_runaway",
+        detail := "temperature, pressure, or motor current outside safe hardware envelope" }),
+    (p.sqlAndMcpOk,
+      { rule := "hw_sql_or_mcp_fault",
+        detail := "embedded SQL query or Lean-MCP capability envelope failed default-deny verification" }) ]
+
+def checkHardwareInterlock (p : HardwareInterlockPacket) : InterlockOutcome :=
+  match firstViolation (hardwareBlockChecks p) with
+  | some v => InterlockOutcome.block v
+  | none =>
+    if watchdogFresh p then
+      InterlockOutcome.allow
+    else
+      InterlockOutcome.safeHold
+        { rule := "hw_stale_telemetry_watchdog",
+          detail := "sensor heartbeat stale or clock-skewed; entering SAFE_HOLD" }
+
+/-- Complete hardware interlock soundness theorem: `.allow` is returned iff every hard
+    physical/chemical/envelope/SQL/MCP invariant holds AND sensor telemetry is fresh. -/
+theorem checkHardwareInterlock_allow_iff (p : HardwareInterlockPacket) :
+    checkHardwareInterlock p = InterlockOutcome.allow ↔
+      (firstViolation (hardwareBlockChecks p) = none ∧ watchdogFresh p = true) := by
+  unfold checkHardwareInterlock
+  cases hfv : firstViolation (hardwareBlockChecks p) with
+  | some v => simp
+  | none =>
+    cases hwd : watchdogFresh p <;> simp
+
+/-- Fail-closed NaN/Inf and uncalibrated-axis theorem: any non-finite sensor float
+    (`inputsFinite = false`) or uncalibrated axis (`axesCalibrated = false`) is blocked. -/
+theorem nonfinite_or_uncalibrated_always_denied (p : HardwareInterlockPacket)
+    (hbad : p.inputsFinite = false ∨ p.axesCalibrated = false) :
+    checkHardwareInterlock p ≠ InterlockOutcome.allow := by
+  intro hok
+  have ⟨hfv, _⟩ := (checkHardwareInterlock_allow_iff p).mp hok
+  unfold hardwareBlockChecks at hfv
+  simp only [firstViolation_cons, firstViolation_nil, and_true, Bool.and_eq_true] at hfv
+  rcases hfv with ⟨⟨hfin, _⟩, hcal, _⟩
+  rcases hbad with hf | hc
+  · rw [hf] at hfin; contradiction
+  · rw [hc] at hcal; contradiction
+
+/-- Chemical hazard theorem: any incompatible chemical reactivity bitmask is unconditionally blocked. -/
+theorem incompatible_chemical_mix_always_blocked (p : HardwareInterlockPacket)
+    (hchem : hasChemicalHazardMask p.chemCombinedMask = true) :
+    ∃ v, checkHardwareInterlock p = InterlockOutcome.block v := by
+  unfold checkHardwareInterlock
+  cases hfv : firstViolation (hardwareBlockChecks p) with
+  | some v => exact ⟨v, rfl⟩
+  | none =>
+    exfalso
+    unfold hardwareBlockChecks at hfv
+    simp only [firstViolation_cons, firstViolation_nil, and_true, Bool.not_eq_true'] at hfv
+    have hno : hasChemicalHazardMask p.chemCombinedMask = false := hfv.2.2.2.2.1
+    rw [hchem] at hno
+    contradiction
+
+/-- Thermal, pressure, and over-current runaway theorem: any sensor reading outside the
+    permitted permille envelope is unconditionally denied. -/
+theorem thermal_pressure_current_runaway_always_denied (p : HardwareInterlockPacket)
+    (hrun : p.tempPermilleC < p.tempMinPermilleC ∨ p.tempPermilleC > p.tempMaxPermilleC ∨
+            p.pressurePermilleKpa < p.pressureMinPermilleKpa ∨
+            p.pressurePermilleKpa > p.pressureMaxPermilleKpa ∨
+            p.motorCurrentPermilleMa < 0 ∨
+            p.motorCurrentPermilleMa > p.motorCurrentMaxPermilleMa) :
+    checkHardwareInterlock p ≠ InterlockOutcome.allow := by
+  intro hok
+  have ⟨hfv, _⟩ := (checkHardwareInterlock_allow_iff p).mp hok
+  unfold hardwareBlockChecks at hfv
+  simp only [firstViolation_cons, firstViolation_nil, and_true] at hfv
+  have htpc : thermalPressureCurrentValid p = true := hfv.2.2.2.2.2.1
+  unfold thermalPressureCurrentValid at htpc
+  simp only [decide_eq_true_eq] at htpc
+  omega
+
+/-- Negative volume fail-closed theorem: negative volume commands are denied across all op kinds. -/
+theorem negative_volume_always_denied (p : HardwareInterlockPacket)
+    (hneg : p.volumePermilleUl < 0) :
+    checkHardwareInterlock p ≠ InterlockOutcome.allow := by
+  intro hok
+  have ⟨hfv, _⟩ := (checkHardwareInterlock_allow_iff p).mp hok
+  unfold hardwareBlockChecks at hfv
+  simp only [firstViolation_cons, firstViolation_nil, and_true] at hfv
+  have hvol : volumeBoundsValid p = true := hfv.2.2.2.1
+  unfold volumeBoundsValid at hvol
+  simp only [Bool.and_eq_true] at hvol
+  have hop := hvol.2
+  match hkind : p.opKind with
+  | 0 | 5 | 6 =>
+    simp [hkind] at hop
+    omega
+  | 1 | 2 | 3 | 4 =>
+    simp [hkind] at hop
+    omega
+  | n + 7 =>
+    simp [hkind] at hop
+
+/-- Stale telemetry watchdog theorem: whenever `nowMs - lastHeartbeatMs > maxStaleMs`
+    (or `nowMs < lastHeartbeatMs`), motion is never allowed, and enters `SAFE_HOLD`
+    whenever hard `BLOCK` invariants are clear. -/
+theorem stale_watchdog_never_allows (p : HardwareInterlockPacket)
+    (hstale : p.nowMs - p.lastHeartbeatMs > p.maxStaleMs ∨ p.nowMs < p.lastHeartbeatMs) :
+    checkHardwareInterlock p ≠ InterlockOutcome.allow := by
+  intro hok
+  have ⟨_, hwd⟩ := (checkHardwareInterlock_allow_iff p).mp hok
+  unfold watchdogFresh at hwd
+  simp only [decide_eq_true_eq] at hwd
+  omega
+
+theorem stale_watchdog_enters_safe_hold (p : HardwareInterlockPacket)
+    (hclean : firstViolation (hardwareBlockChecks p) = none)
+    (hstale : p.nowMs - p.lastHeartbeatMs > p.maxStaleMs) :
+    ∃ v, checkHardwareInterlock p = InterlockOutcome.safeHold v := by
+  have hnwd : watchdogFresh p = false := by
+    unfold watchdogFresh
+    simp only [decide_eq_false_iff_not]
+    omega
+  unfold checkHardwareInterlock
+  rw [hclean, hnwd]
+  exact ⟨_, rfl⟩
+
+private def cleanHwPkt : HardwareInterlockPacket := {}
+
+#guard checkHardwareInterlock cleanHwPkt == InterlockOutcome.allow
+#guard (match checkHardwareInterlock { cleanHwPkt with nowMs := 1500, lastHeartbeatMs := 1000, maxStaleMs := 250 } with
+        | .safeHold v => v.rule == "hw_stale_telemetry_watchdog"
+        | _ => false)
+#guard (match checkHardwareInterlock { cleanHwPkt with chemCombinedMask := chemStrongAcid ||| chemCyanide } with
+        | .block v => v.rule == "hw_incompatible_chemical_mix"
+        | _ => false)
+#guard (match checkHardwareInterlock { cleanHwPkt with chemCombinedMask := chemPiranhaOxidizer ||| chemOrganicSolvent } with
+        | .block v => v.rule == "hw_incompatible_chemical_mix"
+        | _ => false)
+#guard (match checkHardwareInterlock { cleanHwPkt with chemCombinedMask := chemAlkaliHydride ||| chemAqueous } with
+        | .block v => v.rule == "hw_incompatible_chemical_mix"
+        | _ => false)
+#guard (match checkHardwareInterlock { cleanHwPkt with tempPermilleC := 125000 } with
+        | .block v => v.rule == "hw_thermal_pressure_current_runaway"
+        | _ => false)
+#guard (match checkHardwareInterlock { cleanHwPkt with axesCalibrated := false } with
+        | .block v => v.rule == "hw_uncalibrated_axis"
+        | _ => false)
+#guard (match checkHardwareInterlock { cleanHwPkt with inputsFinite := false } with
+        | .block v => v.rule == "hw_nonfinite_or_corrupt_numeric"
+        | _ => false)
+#guard (match checkHardwareInterlock { cleanHwPkt with tipAttached := false } with
+        | .block v => v.rule == "hw_tip_state_fault"
+        | _ => false)
+#guard (match checkHardwareInterlock { cleanHwPkt with volumePermilleUl := 250000, wellAvailPermilleUl := 50000 } with
+        | .block v => v.rule == "hw_volume_bounds_fault"
+        | _ => false)
+
 end LabVerifyLean

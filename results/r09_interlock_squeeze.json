@@ -1,0 +1,117 @@
+{
+  "round": "R09",
+  "repo": "lab-verify",
+  "layer": "L4",
+  "seed": 202609,
+  "dataset": {
+    "total_packets": 10000,
+    "nominal_valid_packets": 4000,
+    "adversarial_fault_packets": 6000,
+    "fault_categories": {
+      "dropped_tip": 750,
+      "aspirate_from_empty": 750,
+      "well_overflow": 750,
+      "chemical_exotherm": 750,
+      "stale_watchdog": 750,
+      "thermal_pressure_runaway": 750,
+      "sql_mcp_injection": 750,
+      "nan_or_uncalibrated": 750
+    }
+  },
+  "before_legacy_stack": {
+    "total_commands": 10000,
+    "wall_time_s": 0.799033,
+    "cmds_per_sec": 12515.1,
+    "mean_us_per_cmd": 79.181,
+    "p50_us_per_cmd": 24.7,
+    "p95_us_per_cmd": 333.9,
+    "p99_us_per_cmd": 373.2,
+    "adversarial_caught": 1859,
+    "false_negatives": 4141,
+    "false_positives": 0,
+    "hazard_catch_rate": 0.309833,
+    "caught_by_category": {
+      "dropped_tip": 150,
+      "aspirate_from_empty": 450,
+      "well_overflow": 187,
+      "chemical_exotherm": 0,
+      "stale_watchdog": 0,
+      "thermal_pressure_runaway": 0,
+      "sql_mcp_injection": 750,
+      "nan_or_uncalibrated": 322
+    }
+  },
+  "after_r09_fast_interlock_single_cmd": {
+    "total_commands": 10000,
+    "wall_time_s": 0.072436,
+    "cmds_per_sec": 138053.1,
+    "mean_us_per_cmd": 6.966,
+    "p50_us_per_cmd": 6.9,
+    "p95_us_per_cmd": 11.7,
+    "p99_us_per_cmd": 16.3,
+    "adversarial_caught": 6000,
+    "false_negatives": 0,
+    "false_positives": 0,
+    "hazard_catch_rate": 1.0,
+    "nominal_pass_rate": 1.0,
+    "exact_action_agreement": "10000/10000",
+    "action_counts": {
+      "ALLOW": 4000,
+      "SAFE_HOLD": 750,
+      "BLOCK": 5250
+    },
+    "caught_by_category": {
+      "dropped_tip": 750,
+      "aspirate_from_empty": 750,
+      "well_overflow": 750,
+      "chemical_exotherm": 750,
+      "stale_watchdog": 750,
+      "thermal_pressure_runaway": 750,
+      "sql_mcp_injection": 750,
+      "nan_or_uncalibrated": 750
+    }
+  },
+  "after_r09_vectorized_batch": {
+    "numpy_end_to_end": {
+      "wall_time_s": 0.084135,
+      "cmds_per_sec": 118857.3,
+      "mean_us_per_cmd": 8.413,
+      "exact_parity_with_single_cmd": true
+    },
+    "numpy_simd_soa_kernel": {
+      "wall_time_s": 0.00474,
+      "cmds_per_sec": 2109684.6,
+      "mean_us_per_cmd": 0.474,
+      "exact_parity_with_single_cmd": true
+    },
+    "torch_tensor_soa_kernel": {
+      "backend": "torch:cpu",
+      "wall_time_s": 0.012961,
+      "cmds_per_sec": 771566.8,
+      "mean_us_per_cmd": 1.2961,
+      "exact_parity_with_single_cmd": true
+    }
+  },
+  "component_microbenchmarks": {
+    "sql_layers_1_to_3_distinct_ids": {
+      "before_us_per_query": 330.82,
+      "after_us_per_query": 4.02,
+      "speedup_x": 82.29
+    }
+  },
+  "speedup_summary": {
+    "single_cmd_throughput_speedup_x": 11.03,
+    "single_cmd_mean_latency_reduction_x": 11.37,
+    "numpy_e2e_batch_throughput_speedup_x": 9.5,
+    "meets_20k_cmds_per_sec_goal": true,
+    "meets_sub_50us_p99_goal": true,
+    "zero_false_negatives": true,
+    "zero_false_positives": true
+  },
+  "lean_kernel_parity": {
+    "lean_binary_available": true,
+    "packets_checked": 10000,
+    "exact_matches": 10000,
+    "parity_rate": 1.0
+  }
+}
