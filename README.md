@@ -54,12 +54,14 @@ lab-verify/
 │   └── run_ehrsql_real.py                # Cross-platform MIMIC-IV Demo v2.2 builder & real EHRSQL-2024 runner
 ├── src/lab_verify/
 │   ├── __init__.py                       # Unified verify() entry point and public API
-│   ├── cli.py                            # CLI (--sql, --lean, --protocol, mcp-mint, mcp-verify)
+│   ├── cli.py                            # CLI (--sql, --lean, --protocol, --protocol-dag, dag-compile, mcp-mint)
 │   ├── fast_interlock.py                 # Sub-50us FastHardwareInterlock + NumPy/PyTorch SIMD batch verifier
 │   ├── lean_gate.py                      # Fail-closed Lean 4 compiler, #print axioms & leanchecker gate
+│   ├── llm_dag_compiler.py               # LLM non-standard protocol -> verified ProtocolDAG compiler + CEGAR repair
 │   ├── mcp_gate.py                       # Fail-closed lean-mcp/v1 capability minting & stateful gate
 │   ├── open_benchmarks.py                # BIRD/Spider2/EHRSQL SQLite & LeanWorkbook/PutnamBench/ProofNet adapters
 │   ├── properties.py                     # Runtime semantic property checks (fanout, ranges, uniqueness)
+│   ├── protocol_dag.py                   # Canonical autolab-protocol-dag/v1 builder, 6-rule engine & formal verifier
 │   ├── protocol_gate.py                  # Benchtop protocol verifier compatible with lab-rehearsal/twinstep
 │   ├── sql_gate.py                       # 4-layer SQL gate + tie-aware ORDER BY + configurable limits
 │   └── verdict.py                        # Common VerifyVerdict / Verdict dataclass
@@ -68,6 +70,7 @@ lab-verify/
 │   ├── test_community_extensions.py      # Firewall & mutant-SQL counterexample benchmark tests
 │   ├── test_mcp_runtime_gate.py          # Zero-trust lean-mcp/v1 envelope, deferral & CLI test suite
 │   ├── test_open_datasets_2026.py        # Catalog, live Lean 4 compilation, & EHRSQL real report tests
+│   ├── test_protocol_dag_verifier.py     # Formal ProtocolDAG rules, LLM CEGAR compiler, & 150-vector Lean parity suite
 │   ├── test_r09_hw_interlock.py          # 10,000-case HW safety interlock, SIMD batch, & Lean parity tests
 │   └── test_sql_gate.py                  # Unit & adversarial SQL/Lean/protocol red-team test suite
 ├── autolab_wire.py                       # Layer L4 autolab-wire/v1 node & stepbot capability minter
@@ -183,6 +186,23 @@ lab-verify mcp-verify envelope.json --protocol run_script.py --state mcp_state.j
 
 ```bash
 python scripts/bench_r09_interlock.py
+```
+
+## Formal Protocol Step DAG Verifier & Non-Standard LLM Compiler (`autolab-protocol-dag/v1`)
+
+`src/lab_verify/protocol_dag.py`, `src/lab_verify/llm_dag_compiler.py`, and Section 4 of `lean/LabVerifyLean.lean` implement a neuro-symbolic compilation and mechanical verification pipeline for branching wet-lab and synthesis protocol DAGs:
+
+1. **Machine-Checked Lean 4.36.0 DAG Gate (`LabVerifyLean.verifyProtocolDAG`, `0` `sorry`, `0` custom axioms)**:
+   - **`checkTopologicalRank`**: Proves `topological_rank_strict_path`, `topological_rank_irreflexive`, `acyclic_of_topological_rank`, and `cyclic_protocol_dag_denied` (`¬ DagPath edges u u`).
+   - **`checkHazardConfluence` & Deck Commutativity**: Proves `disjoint_steps_commute` (independent steps on disjoint wells commute identically on physical deck state) and `unscheduled_hazard_race_denied` (any missing `RAW`/`WAR`/`WAW` causal path is rejected).
+   - **`checkDAGVolumeAndHygieneSafety`**: Enforces integer-nanoliter well bounds (`0 <= vol <= cap`), tip attachment, open-cap pipetting, sealed vessels before `vortex`/`centrifuge`/`thermocycle`, thawed reagents before aspiration, and worst-case concurrent shared-reagent reservoir draws across parallel branches (`underflow_or_overflow_dag_denied`, `hygiene_violation_dag_denied`).
+   - **`checkTemporalScheduleWitness`**: Enforces monotone max-plus Bellman-Ford timestamp witnesses against `minLagS` holds and `maxLagS` quench deadlines (`temporal_schedule_witness_sound`, `violated_max_lag_denied`).
+2. **Deterministic 6-Rule Engine + CEGAR Non-Standard Protocol Compiler (`compile_nonstandard_protocol`)**:
+   - Pluggable stdlib-HTTPS structured-JSON LLM backends (`OpenAICompatibleDAGBackend`, `GeminiDAGBackend`, `AnthropicDAGBackend`) plus offline `HybridGrammarLLMBackend` normalizing colloquial bench shorthand (`"RT"`, `"on ice"`, `"overnight"`, `"O/N"`, `"50 uL"`, `"0.05 mL"`), retroactive clauses (*"Add 20 uL enzyme to A1 after chilling A1 on ice for 5 min and adding 80 uL buffer to A1"*), parallel `"Meanwhile, ..."` branches, and `"Wash 3x with 200 uL EtOH"` unrolling, while deterministically rejecting vague-quantity traps (*"add a splash of acid"*) via `NoVagueQuantityRule` without hallucination.
+
+```bash
+lab-verify dag-compile "Add 20 uL enzyme to A1 after chilling A1 on ice for 5 min and adding 80 uL buffer to A1. Meanwhile, prepare 100 uL substrate in B1." --check-lean-kernel -o dag.json
+lab-verify dag-verify dag.json --check-lean-kernel --json
 ```
 
 ## 15-Repository Auto-Lab Wire Contract (`autolab-wire/v1`)

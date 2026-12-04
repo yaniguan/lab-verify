@@ -78,6 +78,150 @@ private def evalHwFields (rest : List String) : Bool × String :=
   | _ =>
     (false, "REJECT\thw\tinvalid_tsv_arity\texpected 28-column HW TSV line")
 
+private def parseNatListPlus (s : String) : Option (List Nat) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then
+    some []
+  else
+    (c.splitOn "+").mapM parseNatField
+
+private def parseNatListComma (s : String) : Option (List Nat) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then
+    some []
+  else
+    (c.splitOn ",").mapM parseNatField
+
+private def parseWellDeltas (s : String) : Option (List LabVerifyLean.WellDelta) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then
+    some []
+  else
+    (c.splitOn "+").mapM (fun item =>
+      match item.splitOn ":" with
+      | [wStr, dStr] =>
+        match parseNatField wStr, parseIntField dStr with
+        | some wid, some dv => some { wellId := wid, deltaVolNl := dv }
+        | _, _ => none
+      | _ => none)
+
+private def parseWellsSpec (s : String) : Option (List LabVerifyLean.WellSpec) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then
+    some []
+  else
+    (c.splitOn ";").mapM (fun item =>
+      match item.splitOn "," with
+      | [wStr, initStr, capStr] =>
+        match parseNatField wStr, parseIntField initStr, parseIntField capStr with
+        | some wid, some initV, some capV =>
+          some { wellId := wid, initVolNl := initV, capVolNl := capV }
+        | _, _, _ => none
+      | _ => none)
+
+private def parseNodesSpec (s : String) : Option (List LabVerifyLean.ProtocolStepNode) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then
+    some []
+  else
+    (c.splitOn ";").mapM (fun item =>
+      match item.splitOn "," with
+      | [idStr, opStr, rStr, wStr, dStr, durStr,
+         nTipStr, nCapStr, nSealStr, tipStr, capStr, sealStr, thawStr] =>
+        match parseNatField idStr,
+              (parseNatField opStr).bind LabVerifyLean.StepOp.ofCode,
+              parseNatListPlus rStr,
+              parseNatListPlus wStr,
+              parseWellDeltas dStr,
+              parseNatField durStr,
+              parseBoolFlag nTipStr,
+              parseBoolFlag nCapStr,
+              parseBoolFlag nSealStr,
+              parseBoolFlag tipStr,
+              parseBoolFlag capStr,
+              parseBoolFlag sealStr,
+              parseBoolFlag thawStr with
+        | some sid, some op, some rs, some ws, some ds, some dur,
+          some nTip, some nCap, some nSeal, some tipM, some capO, some sealC, some thawR =>
+          let netDelta := ds.foldl (fun acc d => acc + (if d.deltaVolNl > 0 then d.deltaVolNl else 0)) 0
+          some { stepId := sid
+                 op := op
+                 reads := rs
+                 writes := ws
+                 wellDeltas := ds
+                 deltaVolNl := netDelta
+                 durationS := dur
+                 needsTip := nTip
+                 needsOpenCap := nCap
+                 needsSealed := nSeal
+                 tipMounted := tipM
+                 capOpen := capO
+                 containerSealed := sealC
+                 reagentThawed := thawR }
+        | _, _, _, _, _, _, _, _, _, _, _, _, _ => none
+      | _ => none)
+
+private def parseEdgesSpec (s : String) : Option (List LabVerifyLean.DagEdge) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then
+    some []
+  else
+    (c.splitOn ";").mapM (fun item =>
+      match item.splitOn "," with
+      | [srcStr, dstStr, minStr, maxStr] =>
+        let maxOpt? : Option (Option Nat) :=
+          let mc := cleanStr maxStr
+          if mc.isEmpty || mc == "_" then some none
+          else (parseNatField mc).map some
+        match parseNatField srcStr, parseNatField dstStr, parseNatField minStr, maxOpt? with
+        | some u, some v, some minL, some maxO =>
+          some { src := u, dst := v, minLagS := minL, maxLagSOpt := maxO }
+        | _, _, _, _ => none
+      | _ => none)
+
+private def parseNatPairsSpec (s : String) : Option (List (Nat × Nat)) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then
+    some []
+  else
+    (c.splitOn ";").mapM (fun item =>
+      match item.splitOn ":" with
+      | [kStr, vStr] =>
+        match parseNatField kStr, parseNatField vStr with
+        | some k, some v => some (k, v)
+        | _, _ => none
+      | _ => none)
+
+private def evalDagFields (rest : List String) : Bool × String :=
+  match rest with
+  | [vagueStr, rulesStr, sharedStr, wellsStr, nodesStr, edgesStr, ranksStr, startsStr] =>
+    match parseBoolFlag vagueStr,
+          parseBoolFlag rulesStr,
+          parseNatListComma sharedStr,
+          parseWellsSpec wellsStr,
+          parseNodesSpec nodesStr,
+          parseEdgesSpec edgesStr,
+          parseNatPairsSpec ranksStr,
+          parseNatPairsSpec startsStr with
+    | some noVague, some rulesOk, some sharedWs, some wells,
+      some nodes, some edges, some rankPs, some startPs =>
+      let dag : LabVerifyLean.ProtocolDAGCheck :=
+        { nodes := nodes
+          edges := edges
+          wells := wells
+          sharedSourceWells := sharedWs
+          rankPairs := rankPs
+          startPairs := startPs
+          noUnresolvedVague := noVague
+          rulesCompliant := rulesOk }
+      match LabVerifyLean.verifyProtocolDAG dag with
+      | none => (true, "OK\tdag\tALLOW\tmatch")
+      | some v => (false, s!"REJECT\tdag\tBLOCK\t{v.rule}\t{v.detail}")
+    | _, _, _, _, _, _, _, _ =>
+      (false, "REJECT\tdag\tinvalid_tsv_fields\tmalformed field in DAG TSV line")
+  | _ =>
+    (false, "REJECT\tdag\tinvalid_tsv_arity\texpected 9-column DAG TSV line")
+
 private def evalTsvLine (line : String) : Bool × String :=
   let trimmed := (line.trimAsciiEnd).toString
   let fields := trimmed.splitOn "\t"
@@ -98,8 +242,9 @@ private def evalTsvLine (line : String) : Bool × String :=
     | _, _, _, _, _ =>
       (false, "REJECT\tmcp\tinvalid_tsv_fields\tmalformed integer or boolean field in MCP TSV line")
   | "HW" :: rest => evalHwFields rest
+  | "DAG" :: rest => evalDagFields rest
   | _ =>
-    (false, "REJECT\tmcp\tinvalid_tsv_command\texpected MCP or HW TSV line")
+    (false, "REJECT\tmcp\tinvalid_tsv_command\texpected MCP, HW, or DAG TSV line")
 
 def main (args : List String) : IO UInt32 := do
   match args with
