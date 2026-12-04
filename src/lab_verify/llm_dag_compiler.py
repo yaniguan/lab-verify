@@ -469,7 +469,7 @@ class HybridGrammarLLMBackend:
                 continue
             ln = re.sub(r"^(?:[-*+]|\d+[.)])\s*(?:\[[ xX]\]\s*)?", "", ln)
             # Split multi-sentence paragraphs on `. ` or `; ` when not inside decimals
-            parts = re.split(r"(?<!\d)\.(?=\s+[A-Z])|;\s+", ln)
+            parts = re.split(r"\.(?=\s+[A-Z])|;\s+", ln)
             for p in parts:
                 ps = p.strip().rstrip(".")
                 if ps:
