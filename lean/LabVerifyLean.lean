@@ -691,4 +691,595 @@ private def cleanHwPkt : HardwareInterlockPacket := {}
         | .block v => v.rule == "hw_volume_bounds_fault"
         | _ => false)
 
+/-! ## Section 4 (Round 10): Formal Protocol Step DAG Verification Gate (`ProtocolDAGCheck` / `verifyProtocolDAG`) -/
+
+inductive StepOp where
+  | pickUpTip   : StepOp
+  | dropTip     : StepOp
+  | openCap     : StepOp
+  | closeCap    : StepOp
+  | sealPlate   : StepOp
+  | thaw        : StepOp
+  | aspirate    : StepOp
+  | dispense    : StepOp
+  | transfer    : StepOp
+  | mix         : StepOp
+  | wash        : StepOp
+  | incubate    : StepOp
+  | vortex      : StepOp
+  | centrifuge  : StepOp
+  | thermocycle : StepOp
+  | measure     : StepOp
+  deriving DecidableEq, Repr
+
+def StepOp.ofCode : Nat → Option StepOp
+  | 0  => some .pickUpTip
+  | 1  => some .dropTip
+  | 2  => some .openCap
+  | 3  => some .closeCap
+  | 4  => some .sealPlate
+  | 5  => some .thaw
+  | 6  => some .aspirate
+  | 7  => some .dispense
+  | 8  => some .transfer
+  | 9  => some .mix
+  | 10 => some .wash
+  | 11 => some .incubate
+  | 12 => some .vortex
+  | 13 => some .centrifuge
+  | 14 => some .thermocycle
+  | 15 => some .measure
+  | _  => none
+
+def StepOp.isLiquidOp : StepOp → Bool
+  | .aspirate | .dispense | .transfer | .mix | .wash => true
+  | _ => false
+
+def StepOp.isAgitationOrThermal : StepOp → Bool
+  | .vortex | .centrifuge | .thermocycle => true
+  | _ => false
+
+def StepOp.isAspirateLike : StepOp → Bool
+  | .aspirate | .transfer | .mix | .wash => true
+  | _ => false
+
+structure WellDelta where
+  wellId     : Nat
+  deltaVolNl : Int
+  deriving DecidableEq, Repr
+
+structure WellSpec where
+  wellId    : Nat
+  initVolNl : Int
+  capVolNl  : Int
+  deriving DecidableEq, Repr
+
+structure ProtocolStepNode where
+  stepId          : Nat
+  op              : StepOp
+  reads           : List Nat := []
+  writes          : List Nat := []
+  wellDeltas      : List WellDelta := []
+  deltaVolNl      : Int := 0
+  durationS       : Nat := 1
+  needsTip        : Bool := false
+  needsOpenCap    : Bool := false
+  needsSealed     : Bool := false
+  tipMounted      : Bool := true
+  capOpen         : Bool := true
+  containerSealed : Bool := false
+  reagentThawed   : Bool := true
+  deriving DecidableEq, Repr
+
+structure DagEdge where
+  src        : Nat
+  dst        : Nat
+  minLagS    : Nat := 0
+  maxLagSOpt : Option Nat := none
+  deriving DecidableEq, Repr
+
+/-- Non-empty directed causal path in a protocol step dependency graph. -/
+inductive DagPath (edges : List DagEdge) : Nat → Nat → Prop where
+  | single {e : DagEdge} (he : e ∈ edges) : DagPath edges e.src e.dst
+  | cons   {e : DagEdge} {w : Nat} (he : e ∈ edges) (rest : DagPath edges e.dst w) :
+      DagPath edges e.src w
+
+/-- 1. Executable topological rank certificate checker (`∀ e ∈ edges, rank e.src < rank e.dst`). -/
+def checkTopologicalRank (edges : List DagEdge) (rank : Nat → Nat) : Bool :=
+  edges.all (fun e => decide (rank e.src < rank e.dst))
+
+/-- Strict monotonicity along any non-empty directed path under a valid topological rank witness. -/
+theorem topological_rank_strict_path (edges : List DagEdge) (rank : Nat → Nat)
+    (hrank : checkTopologicalRank edges rank = true)
+    {u v : Nat} (hp : DagPath edges u v) :
+    rank u < rank v := by
+  unfold checkTopologicalRank at hrank
+  simp only [List.all_eq_true, decide_eq_true_eq] at hrank
+  induction hp with
+  | single he => exact hrank _ he
+  | cons he _ ih =>
+    have hstep := hrank _ he
+    omega
+
+/-- Irreflexivity theorem: no node can reach itself along a non-empty directed path when
+    `checkTopologicalRank edges rank = true`. -/
+theorem topological_rank_irreflexive (edges : List DagEdge) (rank : Nat → Nat)
+    (hrank : checkTopologicalRank edges rank = true) (u : Nat) :
+    ¬ DagPath edges u u := by
+  intro hcycle
+  have hlt := topological_rank_strict_path edges rank hrank hcycle
+  omega
+
+/-- Global acyclicity theorem: impossible for any directed cycle to exist in `edges`. -/
+theorem acyclic_of_topological_rank (edges : List DagEdge) (rank : Nat → Nat)
+    (hrank : checkTopologicalRank edges rank = true) :
+    ∀ u : Nat, ¬ DagPath edges u u :=
+  fun u => topological_rank_irreflexive edges rank hrank u
+
+/-- Bounded-fuel executable reachability over `edges`. -/
+def dagReachableAux (edges : List DagEdge) : Nat → Nat → Nat → Bool
+  | 0, src, dst => decide (src == dst)
+  | fuel + 1, src, dst =>
+    decide (src == dst) ||
+    edges.any (fun e => decide (e.src == src) && dagReachableAux edges fuel e.dst dst)
+
+/-- Non-empty causal path checker (`u ->+ v` within `fuel + 1` hops). -/
+def dagHasCausalPath (edges : List DagEdge) (fuel : Nat) (u v : Nat) : Bool :=
+  edges.any (fun e => decide (e.src == u) && dagReachableAux edges fuel e.dst v)
+
+theorem dagReachableAux_sound (edges : List DagEdge) :
+    ∀ (fuel src dst : Nat),
+      dagReachableAux edges fuel src dst = true →
+      src = dst ∨ DagPath edges src dst
+  | 0, src, dst, h => by
+    simp only [dagReachableAux, decide_eq_true_eq, beq_iff_eq] at h
+    exact Or.inl h
+  | fuel + 1, src, dst, h => by
+    simp only [dagReachableAux, Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq,
+               List.any_eq_true, Bool.and_eq_true] at h
+    rcases h with heq | ⟨e, he, hsrc, hrec⟩
+    · exact Or.inl heq
+    · subst hsrc
+      rcases dagReachableAux_sound edges fuel e.dst dst hrec with heq2 | hp
+      · subst heq2
+        exact Or.inr (DagPath.single he)
+      · exact Or.inr (DagPath.cons he hp)
+
+theorem dagHasCausalPath_sound (edges : List DagEdge) (fuel u v : Nat)
+    (h : dagHasCausalPath edges fuel u v = true) :
+    DagPath edges u v := by
+  unfold dagHasCausalPath at h
+  simp only [List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  rcases h with ⟨e, he, hsrc, hrec⟩
+  subst hsrc
+  rcases dagReachableAux_sound edges fuel e.dst v hrec with heq | hp
+  · subst heq
+    exact DagPath.single he
+  · exact DagPath.cons he hp
+
+/-- 2. Physical deck well-state updates & Bernstein hazard confluence. -/
+structure WellPhysicalState where
+  volNl    : Int := 0
+  capOpen  : Bool := true
+  sealed   : Bool := false
+  thawed   : Bool := true
+  reagMask : Nat := 0
+  deriving DecidableEq, Repr
+
+abbrev DeckState := Nat → WellPhysicalState
+
+structure StepWellEffect where
+  wellId      : Nat
+  deltaVolNl  : Int := 0
+  setCapOpen  : Option Bool := none
+  setSealed   : Option Bool := none
+  setThawed   : Option Bool := none
+  addReagMask : Nat := 0
+  deriving DecidableEq, Repr
+
+def applyWellEffect (st : WellPhysicalState) (eff : StepWellEffect) : WellPhysicalState :=
+  { volNl    := st.volNl + eff.deltaVolNl
+    capOpen  := eff.setCapOpen.getD st.capOpen
+    sealed   := eff.setSealed.getD st.sealed
+    thawed   := eff.setThawed.getD st.thawed
+    reagMask := st.reagMask ||| eff.addReagMask }
+
+def execDeckStep (deck : DeckState) (eff : StepWellEffect) : DeckState :=
+  fun w => if w == eff.wellId then applyWellEffect (deck w) eff else deck w
+
+/-- Commutativity theorem: executing two hazard-independent steps on disjoint wells (`w1 ≠ w2`)
+    in either topological order yields the exact same physical deck state. -/
+theorem disjoint_steps_commute (deck : DeckState) (eff1 eff2 : StepWellEffect)
+    (hdisj : eff1.wellId ≠ eff2.wellId) :
+    execDeckStep (execDeckStep deck eff1) eff2 = execDeckStep (execDeckStep deck eff2) eff1 := by
+  funext w
+  unfold execDeckStep
+  by_cases hw1 : w = eff1.wellId
+  · simp [hw1, hdisj]
+  · by_cases hw2 : w = eff2.wellId
+    · simp [hw2, hdisj.symm]
+    · simp [hw1, hw2]
+
+def isPureSharedDrain (sharedSources : List Nat) (n : ProtocolStepNode) (wid : Nat) : Bool :=
+  sharedSources.any (fun s => decide (s == wid)) &&
+  !(n.writes.any (fun w => decide (w == wid))) &&
+  n.wellDeltas.all (fun d => if d.wellId == wid then decide (d.deltaVolNl ≤ 0) else true)
+
+def nodeEffectiveWrites (n : ProtocolStepNode) : List Nat :=
+  n.writes ++ (n.wellDeltas.filter (fun d => decide (d.deltaVolNl != 0)) |>.map (·.wellId))
+
+def conflictsOnResource (sharedSources : List Nat) (u v : ProtocolStepNode) (r : Nat) : Bool :=
+  let uWrites := (nodeEffectiveWrites u).any (fun x => decide (x == r))
+  let vWrites := (nodeEffectiveWrites v).any (fun x => decide (x == r))
+  let uReads  := u.reads.any (fun x => decide (x == r))
+  let vReads  := v.reads.any (fun x => decide (x == r))
+  let rawOrWarOrWaw := (uWrites && vReads) || (uReads && vWrites) || (uWrites && vWrites)
+  rawOrWarOrWaw && !(isPureSharedDrain sharedSources u r && isPureSharedDrain sharedSources v r)
+
+def hasResourceConflict (sharedSources : List Nat) (u v : ProtocolStepNode) : Bool :=
+  let candidates := nodeEffectiveWrites u ++ u.reads ++ nodeEffectiveWrites v ++ v.reads
+  candidates.any (conflictsOnResource sharedSources u v)
+
+/-- Bernstein hazard completeness checker: every conflicting RAW/WAR/WAW step pair must be
+    causally ordered by a directed path in `edges`. -/
+def checkHazardConfluence (nodes : List ProtocolStepNode) (edges : List DagEdge)
+    (sharedSources : List Nat := []) : Bool :=
+  let fuel := nodes.length + edges.length
+  nodes.all (fun u =>
+    nodes.all (fun v =>
+      if u.stepId == v.stepId then
+        true
+      else if hasResourceConflict sharedSources u v then
+        dagHasCausalPath edges fuel u.stepId v.stepId ||
+        dagHasCausalPath edges fuel v.stepId u.stepId
+      else
+        true))
+
+/-- 3. Hygiene interlocks, step-by-step well volume bounds, and parallel shared-source capacity. -/
+def checkNodeHygiene (n : ProtocolStepNode) : Bool :=
+  let tipOk  := if n.op.isLiquidOp || n.needsTip then n.tipMounted else true
+  let capOk  := if n.op.isLiquidOp || n.needsOpenCap then n.capOpen && !n.containerSealed else true
+  let sealOk := if n.op.isAgitationOrThermal || n.needsSealed then n.containerSealed && !n.capOpen else true
+  let thawOk := if n.op.isAspirateLike then n.reagentThawed else true
+  tipOk && capOk && sealOk && thawOk
+
+def checkDAGHygieneSafety (nodes : List ProtocolStepNode) : Bool :=
+  nodes.all checkNodeHygiene
+
+def stepWellDelta (n : ProtocolStepNode) (wid : Nat) : Int :=
+  n.wellDeltas.foldl (fun acc d => if d.wellId == wid then acc + d.deltaVolNl else acc) 0
+
+def sumNodesWellDelta (ns : List ProtocolStepNode) (wid : Nat) : Int :=
+  ns.foldl (fun acc n => acc + stepWellDelta n wid) 0
+
+def sumNodesNegDelta (ns : List ProtocolStepNode) (wid : Nat) : Int :=
+  ns.foldl (fun acc n =>
+    let d := stepWellDelta n wid
+    if d < 0 then acc + d else acc) 0
+
+def sumNodesPosDelta (ns : List ProtocolStepNode) (wid : Nat) : Int :=
+  ns.foldl (fun acc n =>
+    let d := stepWellDelta n wid
+    if d > 0 then acc + d else acc) 0
+
+def stepMinAfterVol (nodes : List ProtocolStepNode) (edges : List DagEdge)
+    (w : WellSpec) (s : ProtocolStepNode) : Int :=
+  let fuel := nodes.length + edges.length
+  let ancestors := nodes.filter (fun u =>
+    decide (u.stepId != s.stepId) && dagHasCausalPath edges fuel u.stepId s.stepId)
+  let parallel := nodes.filter (fun p =>
+    decide (p.stepId != s.stepId) &&
+    !dagHasCausalPath edges fuel p.stepId s.stepId &&
+    !dagHasCausalPath edges fuel s.stepId p.stepId)
+  w.initVolNl + sumNodesWellDelta ancestors w.wellId +
+    sumNodesNegDelta parallel w.wellId + stepWellDelta s w.wellId
+
+def stepMaxAfterVol (nodes : List ProtocolStepNode) (edges : List DagEdge)
+    (w : WellSpec) (s : ProtocolStepNode) : Int :=
+  let fuel := nodes.length + edges.length
+  let ancestors := nodes.filter (fun u =>
+    decide (u.stepId != s.stepId) && dagHasCausalPath edges fuel u.stepId s.stepId)
+  let parallel := nodes.filter (fun p =>
+    decide (p.stepId != s.stepId) &&
+    !dagHasCausalPath edges fuel p.stepId s.stepId &&
+    !dagHasCausalPath edges fuel s.stepId p.stepId)
+  w.initVolNl + sumNodesWellDelta ancestors w.wellId +
+    sumNodesPosDelta parallel w.wellId + stepWellDelta s w.wellId
+
+def finalWellVol (nodes : List ProtocolStepNode) (w : WellSpec) : Int :=
+  w.initVolNl + sumNodesWellDelta nodes w.wellId
+
+def allReferencedWellsDeclared (nodes : List ProtocolStepNode) (wells : List WellSpec) : Bool :=
+  nodes.all (fun n =>
+    n.wellDeltas.all (fun d => wells.any (fun w => decide (w.wellId == d.wellId))))
+
+def checkWellBoundsOnDAG (nodes : List ProtocolStepNode) (edges : List DagEdge)
+    (w : WellSpec) : Bool :=
+  let initOk := decide (0 ≤ w.initVolNl ∧ w.initVolNl ≤ w.capVolNl)
+  let finalVol := finalWellVol nodes w
+  let finalOk := decide (0 ≤ finalVol ∧ finalVol ≤ w.capVolNl)
+  let stepsOk := nodes.all (fun s =>
+    if stepWellDelta s w.wellId != 0 then
+      let lo := stepMinAfterVol nodes edges w s
+      let hi := stepMaxAfterVol nodes edges w s
+      decide (0 ≤ lo ∧ hi ≤ w.capVolNl)
+    else
+      true)
+  initOk && finalOk && stepsOk
+
+def checkDAGVolumeSafety (nodes : List ProtocolStepNode) (edges : List DagEdge)
+    (wells : List WellSpec) : Bool :=
+  allReferencedWellsDeclared nodes wells &&
+  wells.all (checkWellBoundsOnDAG nodes edges)
+
+def checkDAGVolumeAndHygieneSafety (nodes : List ProtocolStepNode) (edges : List DagEdge)
+    (wells : List WellSpec) : Bool :=
+  checkDAGHygieneSafety nodes && checkDAGVolumeSafety nodes edges wells
+
+/-- 4. Temporal difference-bound schedule witness (`minLagS` and optional `maxLagS` quench deadline). -/
+def checkEdgeTemporalLag (durOf : Nat → Nat) (startS : Nat → Nat) (e : DagEdge) : Bool :=
+  let finishSrc := startS e.src + durOf e.src
+  let minOk := decide (finishSrc + e.minLagS ≤ startS e.dst)
+  let maxOk := match e.maxLagSOpt with
+    | none => true
+    | some maxLag => decide (startS e.dst ≤ finishSrc + maxLag)
+  minOk && maxOk
+
+def checkTemporalScheduleWitness (edges : List DagEdge)
+    (durOf : Nat → Nat) (startS : Nat → Nat) : Bool :=
+  edges.all (checkEdgeTemporalLag durOf startS)
+
+/-- Soundness of temporal schedule witness: every edge satisfies both minimum incubation lag
+    and any maximum quench/transfer deadline. -/
+theorem temporal_schedule_witness_sound (edges : List DagEdge)
+    (durOf : Nat → Nat) (startS : Nat → Nat)
+    (hok : checkTemporalScheduleWitness edges durOf startS = true) :
+    ∀ e ∈ edges,
+      startS e.src + durOf e.src + e.minLagS ≤ startS e.dst ∧
+      (∀ maxLag, e.maxLagSOpt = some maxLag →
+        startS e.dst ≤ startS e.src + durOf e.src + maxLag) := by
+  intro e he
+  unfold checkTemporalScheduleWitness at hok
+  simp only [List.all_eq_true] at hok
+  have heok := hok e he
+  unfold checkEdgeTemporalLag at heok
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at heok
+  rcases heok with ⟨hmin, hmax⟩
+  refine ⟨hmin, ?_⟩
+  intro maxLag hopt
+  rw [hopt] at hmax
+  simp only [decide_eq_true_eq] at hmax
+  exact hmax
+
+def hasUniqueStepIds : List ProtocolStepNode → Bool
+  | [] => true
+  | n :: rest => !(rest.any (fun m => decide (m.stepId == n.stepId))) && hasUniqueStepIds rest
+
+def allEdgeEndpointsExist (nodes : List ProtocolStepNode) (edges : List DagEdge) : Bool :=
+  edges.all (fun e =>
+    nodes.any (fun n => decide (n.stepId == e.src)) &&
+    nodes.any (fun n => decide (n.stepId == e.dst)))
+
+def lookupNatPair (pairs : List (Nat × Nat)) (key : Nat) : Nat :=
+  match pairs.find? (fun p => p.1 == key) with
+  | some (_, v) => v
+  | none => 0
+
+def nodeDuration (nodes : List ProtocolStepNode) (sid : Nat) : Nat :=
+  match nodes.find? (fun n => n.stepId == sid) with
+  | some n => n.durationS
+  | none => 0
+
+/-- Complete finite certificate packet for `autolab-protocol-dag/v1` verification. -/
+structure ProtocolDAGCheck where
+  nodes             : List ProtocolStepNode
+  edges             : List DagEdge
+  wells             : List WellSpec
+  sharedSourceWells : List Nat := []
+  rankPairs         : List (Nat × Nat) := []
+  startPairs        : List (Nat × Nat) := []
+  noUnresolvedVague : Bool := true
+  rulesCompliant    : Bool := true
+  deriving DecidableEq, Repr
+
+def ProtocolDAGCheck.rankOf (dag : ProtocolDAGCheck) : Nat → Nat :=
+  lookupNatPair dag.rankPairs
+
+def ProtocolDAGCheck.startOf (dag : ProtocolDAGCheck) : Nat → Nat :=
+  lookupNatPair dag.startPairs
+
+def ProtocolDAGCheck.durOf (dag : ProtocolDAGCheck) : Nat → Nat :=
+  nodeDuration dag.nodes
+
+def protocolDAGChecks (dag : ProtocolDAGCheck) : List (Bool × RegimeViolation) :=
+  [ (!dag.nodes.isEmpty && hasUniqueStepIds dag.nodes && allEdgeEndpointsExist dag.nodes dag.edges,
+      { rule := "dag_well_formed_graph",
+        detail := "protocol DAG is empty, has duplicate step IDs, or has dangling edge endpoints" }),
+    (dag.noUnresolvedVague && dag.rulesCompliant,
+      { rule := "dag_deterministic_rule_violation",
+        detail := "protocol failed deterministic unit, pipette range, or vague-quantity rule check" }),
+    (checkTopologicalRank dag.edges dag.rankOf,
+      { rule := "dag_topological_cycle_or_rank_fault",
+        detail := "topological rank witness failed (cycle or inverted causal edge rank(src) >= rank(dst))" }),
+    (checkHazardConfluence dag.nodes dag.edges dag.sharedSourceWells,
+      { rule := "dag_unscheduled_hazard_race",
+        detail := "conflicting RAW/WAR/WAW operations on a shared well or actuator lack causal ordering" }),
+    (checkDAGHygieneSafety dag.nodes,
+      { rule := "dag_hygiene_interlock_fault",
+        detail := "liquid step missing tip or open cap, unsealed vortex/centrifuge/thermocycle, or unthawed aspirate" }),
+    (checkDAGVolumeSafety dag.nodes dag.edges dag.wells,
+      { rule := "dag_volume_bounds_or_shared_source_fault",
+        detail := "well volume underflow, overflow, undeclared well, or parallel shared-source exhaustion" }),
+    (checkTemporalScheduleWitness dag.edges dag.durOf dag.startOf,
+      { rule := "dag_temporal_schedule_fault",
+        detail := "schedule witness violates minimum incubation lag or maximum quench deadline" }) ]
+
+def verifyProtocolDAG (dag : ProtocolDAGCheck) : Option RegimeViolation :=
+  firstViolation (protocolDAGChecks dag)
+
+/-- Top-level DAG gate soundness: `verifyProtocolDAG dag = none` iff all 7 structural,
+    deterministic-rule, topological, hazard-confluence, hygiene, volume, and temporal gates pass. -/
+theorem verifyProtocolDAG_ok_iff (dag : ProtocolDAGCheck) :
+    verifyProtocolDAG dag = none ↔
+      ((!dag.nodes.isEmpty && hasUniqueStepIds dag.nodes &&
+          allEdgeEndpointsExist dag.nodes dag.edges) = true ∧
+       (dag.noUnresolvedVague && dag.rulesCompliant) = true ∧
+       checkTopologicalRank dag.edges dag.rankOf = true ∧
+       checkHazardConfluence dag.nodes dag.edges dag.sharedSourceWells = true ∧
+       checkDAGHygieneSafety dag.nodes = true ∧
+       checkDAGVolumeSafety dag.nodes dag.edges dag.wells = true ∧
+       checkTemporalScheduleWitness dag.edges dag.durOf dag.startOf = true) := by
+  unfold verifyProtocolDAG protocolDAGChecks
+  simp only [firstViolation_cons, firstViolation_nil, and_true]
+
+/-- Boundary denial theorem 1: Any protocol DAG containing a directed cycle (`DagPath dag.edges u u`)
+    is unconditionally rejected regardless of what rank witness is supplied. -/
+theorem cyclic_protocol_dag_denied (dag : ProtocolDAGCheck) (u : Nat)
+    (hcycle : DagPath dag.edges u u) :
+    verifyProtocolDAG dag ≠ none := by
+  intro hok
+  have hrank := ((verifyProtocolDAG_ok_iff dag).mp hok).2.2.1
+  exact topological_rank_irreflexive dag.edges dag.rankOf hrank u hcycle
+
+/-- Boundary denial theorem 2: Any DAG missing a causal ordering path between two distinct steps
+    with a conflicting read/write or write/write resource access is unconditionally rejected. -/
+theorem unscheduled_hazard_race_denied (dag : ProtocolDAGCheck)
+    (u v : ProtocolStepNode) (hu : u ∈ dag.nodes) (hv : v ∈ dag.nodes)
+    (hne : u.stepId ≠ v.stepId)
+    (hconf : hasResourceConflict dag.sharedSourceWells u v = true)
+    (hnoUV : ¬ DagPath dag.edges u.stepId v.stepId)
+    (hnoVU : ¬ DagPath dag.edges v.stepId u.stepId) :
+    verifyProtocolDAG dag ≠ none := by
+  intro hok
+  have hhaz := ((verifyProtocolDAG_ok_iff dag).mp hok).2.2.2.1
+  unfold checkHazardConfluence at hhaz
+  simp only [List.all_eq_true] at hhaz
+  have hp := hhaz u hu v hv
+  cases huv : dagHasCausalPath dag.edges (dag.nodes.length + dag.edges.length) u.stepId v.stepId
+  · cases hvu : dagHasCausalPath dag.edges (dag.nodes.length + dag.edges.length) v.stepId u.stepId
+    · simp [hne, hconf, huv, hvu] at hp
+    · exact hnoVU (dagHasCausalPath_sound dag.edges _ v.stepId u.stepId hvu)
+  · exact hnoUV (dagHasCausalPath_sound dag.edges _ u.stepId v.stepId huv)
+
+/-- Boundary denial theorem 3a: Any well initial, final, or step/parallel-branch volume underflow
+    or overflow is unconditionally rejected. -/
+theorem underflow_or_overflow_dag_denied (dag : ProtocolDAGCheck)
+    (w : WellSpec) (hw : w ∈ dag.wells)
+    (hbad : w.initVolNl < 0 ∨ w.initVolNl > w.capVolNl ∨
+            finalWellVol dag.nodes w < 0 ∨ finalWellVol dag.nodes w > w.capVolNl ∨
+            ∃ s ∈ dag.nodes, stepWellDelta s w.wellId ≠ 0 ∧
+              (stepMinAfterVol dag.nodes dag.edges w s < 0 ∨
+               stepMaxAfterVol dag.nodes dag.edges w s > w.capVolNl)) :
+    verifyProtocolDAG dag ≠ none := by
+  intro hok
+  have hvol := ((verifyProtocolDAG_ok_iff dag).mp hok).2.2.2.2.2.1
+  unfold checkDAGVolumeSafety at hvol
+  simp only [Bool.and_eq_true, List.all_eq_true] at hvol
+  have hwok := hvol.2 w hw
+  unfold checkWellBoundsOnDAG at hwok
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hwok
+  rcases hwok with ⟨⟨hinit, hfin⟩, hsteps⟩
+  rcases hbad with hi0 | hi1 | hf0 | hf1 | ⟨s, hs, hnz, hstepbad⟩
+  · omega
+  · omega
+  · omega
+  · omega
+  · have hsok := hsteps s hs
+    simp [hnz] at hsok
+    omega
+
+/-- Boundary denial theorem 3b: Any step violating tip, open-cap, sealed-container, or thawed
+    reagent hygiene interlocks (`checkNodeHygiene n = false`) is unconditionally rejected. -/
+theorem hygiene_violation_dag_denied (dag : ProtocolDAGCheck)
+    (n : ProtocolStepNode) (hn : n ∈ dag.nodes)
+    (hbad : checkNodeHygiene n = false) :
+    verifyProtocolDAG dag ≠ none := by
+  intro hok
+  have hhyg := ((verifyProtocolDAG_ok_iff dag).mp hok).2.2.2.2.1
+  unfold checkDAGHygieneSafety at hhyg
+  simp only [List.all_eq_true] at hhyg
+  have hnok := hhyg n hn
+  rw [hbad] at hnok
+  contradiction
+
+/-- Boundary denial theorem 4: Any DAG whose schedule witness exceeds an edge's `maxLagS`
+    (e.g. exotherm quench deadline) is unconditionally rejected. -/
+theorem violated_max_lag_denied (dag : ProtocolDAGCheck)
+    (e : DagEdge) (he : e ∈ dag.edges) (maxLag : Nat)
+    (hmax : e.maxLagSOpt = some maxLag)
+    (hviol : dag.startOf e.dst > dag.startOf e.src + dag.durOf e.src + maxLag) :
+    verifyProtocolDAG dag ≠ none := by
+  intro hok
+  have htemp := ((verifyProtocolDAG_ok_iff dag).mp hok).2.2.2.2.2.2
+  have ⟨_, hdeadline⟩ :=
+    temporal_schedule_witness_sound dag.edges dag.durOf dag.startOf htemp e he
+  have hle := hdeadline maxLag hmax
+  omega
+
+/-- Compile-time `#guard` witnesses for `verifyProtocolDAG`. -/
+private def sampleCleanDag : ProtocolDAGCheck :=
+  { nodes :=
+      [ { stepId := 0, op := .transfer, reads := [0], writes := [1, 100],
+          wellDeltas := [{ wellId := 0, deltaVolNl := -50000 }, { wellId := 1, deltaVolNl := 50000 }],
+          deltaVolNl := 50000, durationS := 5, tipMounted := true, capOpen := true,
+          containerSealed := false, reagentThawed := true },
+        { stepId := 1, op := .transfer, reads := [0], writes := [2, 101],
+          wellDeltas := [{ wellId := 0, deltaVolNl := -50000 }, { wellId := 2, deltaVolNl := 50000 }],
+          deltaVolNl := 50000, durationS := 5, tipMounted := true, capOpen := true,
+          containerSealed := false, reagentThawed := true },
+        { stepId := 2, op := .sealPlate, reads := [1, 2], writes := [1, 2],
+          wellDeltas := [], durationS := 3, tipMounted := false, capOpen := false,
+          containerSealed := true, reagentThawed := true },
+        { stepId := 3, op := .thermocycle, reads := [1, 2], writes := [1, 2],
+          wellDeltas := [], durationS := 60, needsSealed := true, tipMounted := false,
+          capOpen := false, containerSealed := true, reagentThawed := true } ]
+    edges :=
+      [ { src := 0, dst := 2, minLagS := 0, maxLagSOpt := some 30 },
+        { src := 1, dst := 2, minLagS := 0, maxLagSOpt := some 30 },
+        { src := 2, dst := 3, minLagS := 2, maxLagSOpt := none } ]
+    wells :=
+      [ { wellId := 0, initVolNl := 500000, capVolNl := 1000000 },
+        { wellId := 1, initVolNl := 0, capVolNl := 300000 },
+        { wellId := 2, initVolNl := 0, capVolNl := 300000 } ]
+    sharedSourceWells := [0]
+    rankPairs := [(0, 0), (1, 0), (2, 1), (3, 2)]
+    startPairs := [(0, 0), (1, 0), (2, 10), (3, 15)] }
+
+#guard (verifyProtocolDAG sampleCleanDag).isNone == true
+-- Cycle rejection
+#guard (match verifyProtocolDAG { sampleCleanDag with
+          edges := sampleCleanDag.edges ++ [{ src := 3, dst := 0 }] } with
+        | some v => v.rule == "dag_topological_cycle_or_rank_fault"
+        | none => false)
+-- Race condition rejection (dropping causal edge 0 -> 2 between conflicting writes on well 1)
+#guard (match verifyProtocolDAG { sampleCleanDag with
+          edges := [{ src := 1, dst := 2, minLagS := 0, maxLagSOpt := some 30 },
+                    { src := 2, dst := 3, minLagS := 2, maxLagSOpt := none }] } with
+        | some v => v.rule == "dag_unscheduled_hazard_race"
+        | none => false)
+-- Shared-source parallel underflow rejection (reservoir 0 has only 80 uL, two parallel branches draw 50 uL each)
+#guard (match verifyProtocolDAG { sampleCleanDag with
+          wells := [{ wellId := 0, initVolNl := 80000, capVolNl := 1000000 },
+                    { wellId := 1, initVolNl := 0, capVolNl := 300000 },
+                    { wellId := 2, initVolNl := 0, capVolNl := 300000 }] } with
+        | some v => v.rule == "dag_volume_bounds_or_shared_source_fault"
+        | none => false)
+-- Hygiene rejection (unsealed thermocycle)
+#guard (match verifyProtocolDAG { sampleCleanDag with
+          nodes := sampleCleanDag.nodes.take 3 ++
+            [{ stepId := 3, op := .thermocycle, reads := [1, 2], writes := [1, 2],
+               durationS := 60, needsSealed := true, tipMounted := false,
+               capOpen := true, containerSealed := false, reagentThawed := true }] } with
+        | some v => v.rule == "dag_hygiene_interlock_fault"
+        | none => false)
+-- Quench / maxLagS deadline violation rejection
+#guard (match verifyProtocolDAG { sampleCleanDag with
+          startPairs := [(0, 0), (1, 0), (2, 50), (3, 60)] } with
+        | some v => v.rule == "dag_temporal_schedule_fault"
+        | none => false)
+-- Vague quantity / deterministic rule rejection
+#guard (match verifyProtocolDAG { sampleCleanDag with noUnresolvedVague := false } with
+        | some v => v.rule == "dag_deterministic_rule_violation"
+        | none => false)
+
 end LabVerifyLean
