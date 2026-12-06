@@ -372,6 +372,16 @@ def _to_exact_ms_int(val: Any) -> tuple[bool, int]:
     return True, int(round(fv))
 
 
+def _to_now_unix_s(val: Any) -> tuple[bool, int]:
+    """Convert a `now_unix` clock reading (`int` or finite `float`) to `int` seconds; reject anything else."""
+    t = type(val)
+    if t is int:
+        return True, val
+    if t is float and _ISFINITE(val):
+        return True, int(val)
+    return False, 0
+
+
 @dataclass(frozen=True)
 class HardwareInterlockPolicy:
     """Immutable hardware safety envelope in integer permille / millisecond units."""
@@ -1007,8 +1017,8 @@ class FastHardwareInterlock:
             fast_tok = cmd.get("fast_mcp_token")
             if fast_tok is not None:
                 act_sha = cmd.get("actual_protocol_sha256", "")
-                now_s = int(cmd.get("now_unix", 1200))
-                if not isinstance(fast_tok, FastMcpToken) or type(act_sha) is not str:
+                now_ok, now_s = _to_now_unix_s(cmd.get("now_unix", 1200))
+                if not now_ok or not isinstance(fast_tok, FastMcpToken) or type(act_sha) is not str:
                     sql_mcp_ok = False
                 elif not self.verify_fast_mcp_token(
                     fast_tok,
@@ -1319,8 +1329,8 @@ class FastHardwareInterlock:
         mcp_env = get("mcp_envelope")
         if fast_tok is not None:
             act_sha = get("actual_protocol_sha256", "")
-            now_s = int(get("now_unix", 1200))
-            if not isinstance(fast_tok, FastMcpToken) or type(act_sha) is not str:
+            now_ok, now_s = _to_now_unix_s(get("now_unix", 1200))
+            if not now_ok or not isinstance(fast_tok, FastMcpToken) or type(act_sha) is not str:
                 return _STATIC_DECISIONS[RULE_CODE_SQL_OR_MCP_FAULT]
             if not self.verify_fast_mcp_token(
                 fast_tok,
@@ -1611,8 +1621,8 @@ class FastHardwareInterlock:
             if sm_valid:
                 if fast_tok is not None:
                     act_sha = get("actual_protocol_sha256", "")
-                    now_s = int(get("now_unix", 1200))
-                    if not isinstance(fast_tok, FastMcpToken) or type(act_sha) is not str:
+                    now_ok, now_s = _to_now_unix_s(get("now_unix", 1200))
+                    if not now_ok or not isinstance(fast_tok, FastMcpToken) or type(act_sha) is not str:
                         sm_valid = False
                     elif not self.verify_fast_mcp_token(
                         fast_tok,
@@ -2119,6 +2129,6 @@ def check_hardware_command_interlock(
         initial_deck_epoch=current_deck_epoch,
         min_active_key_epoch=min_active_key_epoch,
     )
-    if consumed_nonces:
+    if consumed_nonces is not None:
         gate.consumed_nonces = consumed_nonces
     return gate.check_command(command, record_nonce=record_nonce)

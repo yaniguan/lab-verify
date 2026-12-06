@@ -446,7 +446,13 @@ def _looks_like_inline_protocol_str(s: str) -> bool:
     if "\n" in s or "\r" in s:
         return True
     stripped = s.lstrip()
-    return stripped.startswith(("{", "[", "metadata", "from ", "import ", "def ", "#"))
+    if not stripped.startswith(("{", "[", "metadata", "from ", "import ", "def ", "#")):
+        return False
+    # A single-line string naming an existing file (e.g. `metadata_protocol.py`) is a path, not inline text.
+    try:
+        return not Path(s).is_file()
+    except (OSError, ValueError):
+        return True
 
 
 @lru_cache(maxsize=2048)

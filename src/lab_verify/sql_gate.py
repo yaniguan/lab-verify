@@ -332,7 +332,7 @@ def _normalize_sql_skeleton(sql: str) -> str:
     """Normalize string/numeric literals while preserving identifiers, LIMIT ints (0..32), and syntax errors."""
     if ";" in sql or "--" in sql or "/*" in sql:
         return sql
-    has_limit = "limit" in sql or "LIMIT" in sql or "Limit" in sql
+    has_limit = "limit" in sql.lower()
     aborted = False
 
     def _repl(m: re.Match[str]) -> str:
@@ -343,6 +343,9 @@ def _normalize_sql_skeleton(sql: str) -> str:
             aborted = True
             return tok
         if c0 == "'":
+            # Blob literals (X'..') must stay hex-valid, so keep them verbatim.
+            if m.start() > 0 and sql[m.start() - 1] in "xX":
+                return tok
             return "'__s'"
         if c0 in '"`[':
             return tok
@@ -1759,8 +1762,17 @@ def screen_sql_static_fast(
         allow_recursive_cte,
     )
     if layer_idx == 0 and skel != sql:
-        _, raw_err = _parse_sql_cached(sql)
-        return 0, raw_err or "parse error", False
+        raw_stmts, raw_err = _parse_sql_cached(sql)
+        if raw_stmts is None:
+            return 0, raw_err or "parse error", False
+        # Only the skeleton failed to parse: re-run the full static layers on the raw SQL.
+        return _static_sql_layers_cached(
+            sql,
+            schema_key,
+            strict_joins,
+            allow_cross_join,
+            allow_recursive_cte,
+        )
     return layer_idx, err, ordered
 
 
