@@ -56,6 +56,7 @@ lab-verify/
 │   ├── __init__.py                       # Unified verify() entry point and public API
 │   ├── cli.py                            # CLI (--sql, --lean, --protocol, --protocol-dag, dag-compile, mcp-mint)
 │   ├── fast_interlock.py                 # Sub-50us FastHardwareInterlock + NumPy/PyTorch SIMD batch verifier
+│   ├── format_frontends.py               # Opentrons / REHEARSAL / XDL / ELN / free-text -> ProtocolDAG front ends
 │   ├── lean_gate.py                      # Fail-closed Lean 4 compiler, #print axioms & leanchecker gate
 │   ├── llm_dag_compiler.py               # LLM non-standard protocol -> verified ProtocolDAG compiler + CEGAR repair
 │   ├── mcp_gate.py                       # Fail-closed lean-mcp/v1 capability minting & stateful gate
@@ -68,6 +69,7 @@ lab-verify/
 ├── tests/
 │   ├── test_autolab_wire.py              # Auto-Lab 15-repo wire node (autolab-wire/v1) test suite
 │   ├── test_community_extensions.py      # Firewall & mutant-SQL counterexample benchmark tests
+│   ├── test_format_frontends.py          # Protocol format front ends (five formats) -> verified ProtocolDAG
 │   ├── test_mcp_runtime_gate.py          # Zero-trust lean-mcp/v1 envelope, deferral & CLI test suite
 │   ├── test_open_datasets_2026.py        # Catalog, live Lean 4 compilation, & EHRSQL real report tests
 │   ├── test_protocol_dag_verifier.py     # Formal ProtocolDAG rules, LLM CEGAR compiler, & 150-vector Lean parity suite
@@ -199,6 +201,9 @@ python scripts/bench_r09_interlock.py
    - **`checkTemporalScheduleWitness`**: Enforces monotone max-plus Bellman-Ford timestamp witnesses against `minLagS` holds and `maxLagS` quench deadlines (`temporal_schedule_witness_sound`, `violated_max_lag_denied`).
 2. **Deterministic 6-Rule Engine + CEGAR Non-Standard Protocol Compiler (`compile_nonstandard_protocol`)**:
    - Pluggable stdlib-HTTPS structured-JSON LLM backends (`OpenAICompatibleDAGBackend`, `GeminiDAGBackend`, `AnthropicDAGBackend`) plus offline `HybridGrammarLLMBackend` normalizing colloquial bench shorthand (`"RT"`, `"on ice"`, `"overnight"`, `"O/N"`, `"50 uL"`, `"0.05 mL"`), retroactive clauses (*"Add 20 uL enzyme to A1 after chilling A1 on ice for 5 min and adding 80 uL buffer to A1"*), parallel `"Meanwhile, ..."` branches, and `"Wash 3x with 200 uL EtOH"` unrolling, while deterministically rejecting vague-quantity traps (*"add a splash of acid"*) via `NoVagueQuantityRule` without hallucination. HTTP LLM backends have no default model: pass `model=...` or set the `LLM_MODEL` environment variable.
+
+3. **Protocol format front ends (`src/lab_verify/format_frontends.py`)**:
+   - `compile_any_protocol` detects and lowers five formats into the same `ProtocolDAG`: Opentrons JSON (`commands` v6/v7/v8), `REHEARSAL` TSV lines, XDL XML procedures (with `Repeat` unrolling and DOCTYPE/ENTITY rejection), ELN/ORD-style reaction action lists, and free text (routed to `compile_nonstandard_protocol`). Each result comes with its `verify_protocol_dag` verdict.
 
 ```bash
 lab-verify dag-compile "Add 20 uL enzyme to A1 after chilling A1 on ice for 5 min and adding 80 uL buffer to A1. Meanwhile, prepare 100 uL substrate in B1." --check-lean-kernel -o dag.json

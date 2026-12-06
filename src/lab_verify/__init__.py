@@ -42,6 +42,14 @@ from .lean_gate import (
     strip_lean_comments,
     verify_lean,
 )
+from .format_frontends import (
+    compile_any_protocol,
+    compile_eln_to_dag,
+    compile_opentrons_to_dag,
+    compile_rehearsal_to_dag,
+    compile_xdl_to_dag,
+    detect_protocol_format,
+)
 from .llm_dag_compiler import (
     AnthropicDAGBackend,
     CallableDAGBackend,
@@ -198,6 +206,12 @@ def verify(domain: str, target: Any, **kwargs: Any) -> VerifyVerdict:
 
 
 __all__ = [
+    "compile_any_protocol",
+    "compile_eln_to_dag",
+    "compile_opentrons_to_dag",
+    "compile_rehearsal_to_dag",
+    "compile_xdl_to_dag",
+    "detect_protocol_format",
     "ACTION_ALLOW",
     "ACTION_BLOCK",
     "ACTION_SAFE_HOLD",
