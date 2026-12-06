@@ -42,6 +42,17 @@ from .protocol_dag import (
 )
 from .verdict import VerifyVerdict
 
+
+def _resolve_llm_model(model: "str | None") -> str:
+    """Return the explicit model name, else ``$LLM_MODEL``; no vendor model is assumed."""
+    resolved = model or os.environ.get("LLM_MODEL")
+    if not resolved:
+        raise ValueError(
+            "No LLM model configured: pass model=... or set the LLM_MODEL environment variable."
+        )
+    return resolved
+
+
 MAX_REPEAT_UNROLL = 32
 
 SYSTEM_PROMPT_PROTOCOL_DAG = """You are a deterministic scientific protocol compiler targeting `autolab-protocol-dag/v1`.
@@ -185,12 +196,12 @@ class OpenAICompatibleDAGBackend:
         *,
         api_key: str | None = None,
         base_url: str | None = None,
-        model: str = "gpt-4o-mini",
+        model: str | None = None,
         timeout_s: float = 30.0,
     ) -> None:
         self.api_key = (api_key or os.environ.get("OPENAI_API_KEY", "")).strip()
         self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")).rstrip("/")
-        self.model = model
+        self.model = _resolve_llm_model(model)
         self.timeout_s = timeout_s
         if not self.api_key:
             raise ValueError("OpenAICompatibleDAGBackend requires OPENAI_API_KEY or explicit api_key")
@@ -231,11 +242,11 @@ class GeminiDAGBackend:
         self,
         *,
         api_key: str | None = None,
-        model: str = "gemini-2.5-flash",
+        model: str | None = None,
         timeout_s: float = 30.0,
     ) -> None:
         self.api_key = (api_key or os.environ.get("GEMINI_API_KEY", "")).strip()
-        self.model = model
+        self.model = _resolve_llm_model(model)
         self.timeout_s = timeout_s
         if not self.api_key:
             raise ValueError("GeminiDAGBackend requires GEMINI_API_KEY or explicit api_key")
@@ -277,11 +288,11 @@ class AnthropicDAGBackend:
         self,
         *,
         api_key: str | None = None,
-        model: str = "claude-3-5-haiku-latest",
+        model: str | None = None,
         timeout_s: float = 30.0,
     ) -> None:
         self.api_key = (api_key or os.environ.get("ANTHROPIC_API_KEY", "")).strip()
-        self.model = model
+        self.model = _resolve_llm_model(model)
         self.timeout_s = timeout_s
         if not self.api_key:
             raise ValueError("AnthropicDAGBackend requires ANTHROPIC_API_KEY or explicit api_key")
