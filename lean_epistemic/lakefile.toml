@@ -1,0 +1,6 @@
+name = "epistemic-boundary"
+version = "0.1.0"
+defaultTargets = ["EpistemicBoundary"]
+
+[[lean_lib]]
+name = "EpistemicBoundary"
