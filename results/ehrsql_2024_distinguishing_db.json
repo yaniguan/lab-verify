@@ -1,0 +1,643 @@
+{
+  "benchmark": "ehrsql_2024_distinguishing_db",
+  "issue": 40,
+  "command": "python scripts/run_ehrsql_distinguishing_db.py",
+  "inputs": {
+    "database": "MIMIC-IV Clinical Database Demo v2.2 (built by scripts/run_ehrsql_real.py)",
+    "database_total_rows": 317875,
+    "valid_annotated_sha256": "9d6bd4d6cadb50975c1aabf0d1dfb9c183ed391dcf086d7c9958dec95ac46ccb",
+    "answerable_items": 931
+  },
+  "execution_limits": {
+    "max_vm_steps": 50000000,
+    "timeout_s": 10.0,
+    "max_rows": 100000
+  },
+  "gate_subsets": {
+    "fraction": 0.05,
+    "anchor_table": "patients",
+    "build_seconds": 1.285,
+    "subsets": [
+      {
+        "seed": 0,
+        "perturbations": [],
+        "total_rows": 13131,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1,
+        "perturbations": [
+          "null"
+        ],
+        "total_rows": 14205,
+        "fk_violations": 0
+      },
+      {
+        "seed": 2,
+        "perturbations": [
+          "tie"
+        ],
+        "total_rows": 13667,
+        "fk_violations": 0
+      },
+      {
+        "seed": 3,
+        "perturbations": [
+          "date"
+        ],
+        "total_rows": 14973,
+        "fk_violations": 0
+      },
+      {
+        "seed": 4,
+        "perturbations": [
+          "null",
+          "tie",
+          "date"
+        ],
+        "total_rows": 14168,
+        "fk_violations": 0
+      }
+    ]
+  },
+  "oracle_pool": {
+    "size": 20,
+    "subsets": [
+      {
+        "seed": 1000,
+        "perturbations": [],
+        "total_rows": 20819,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1001,
+        "perturbations": [
+          "null"
+        ],
+        "total_rows": 19764,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1002,
+        "perturbations": [
+          "tie"
+        ],
+        "total_rows": 18646,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1003,
+        "perturbations": [
+          "date"
+        ],
+        "total_rows": 13376,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1004,
+        "perturbations": [
+          "null",
+          "tie",
+          "date"
+        ],
+        "total_rows": 16374,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1005,
+        "perturbations": [],
+        "total_rows": 22165,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1006,
+        "perturbations": [
+          "null"
+        ],
+        "total_rows": 12532,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1007,
+        "perturbations": [
+          "tie"
+        ],
+        "total_rows": 17215,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1008,
+        "perturbations": [
+          "date"
+        ],
+        "total_rows": 13757,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1009,
+        "perturbations": [
+          "null",
+          "tie",
+          "date"
+        ],
+        "total_rows": 15053,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1010,
+        "perturbations": [],
+        "total_rows": 16822,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1011,
+        "perturbations": [
+          "null"
+        ],
+        "total_rows": 13655,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1012,
+        "perturbations": [
+          "tie"
+        ],
+        "total_rows": 18810,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1013,
+        "perturbations": [
+          "date"
+        ],
+        "total_rows": 17155,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1014,
+        "perturbations": [
+          "null",
+          "tie",
+          "date"
+        ],
+        "total_rows": 16329,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1015,
+        "perturbations": [],
+        "total_rows": 15513,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1016,
+        "perturbations": [
+          "null"
+        ],
+        "total_rows": 13528,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1017,
+        "perturbations": [
+          "tie"
+        ],
+        "total_rows": 18629,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1018,
+        "perturbations": [
+          "date"
+        ],
+        "total_rows": 13201,
+        "fk_violations": 0
+      },
+      {
+        "seed": 1019,
+        "perturbations": [
+          "null",
+          "tie",
+          "date"
+        ],
+        "total_rows": 15993,
+        "fk_violations": 0
+      }
+    ]
+  },
+  "bug_operators": [
+    {
+      "name": "count_distinct_to_count",
+      "bug_category": "count_vs_count_distinct"
+    },
+    {
+      "name": "left_to_inner_join",
+      "bug_category": "inner_vs_left_join"
+    },
+    {
+      "name": "count_col_to_count_star",
+      "bug_category": "count_star_on_left_join"
+    },
+    {
+      "name": "avg_to_sum_div_count_star",
+      "bug_category": "avg_null_denominator_trap"
+    },
+    {
+      "name": "avg_coalesce_zero",
+      "bug_category": "avg_coalesce_null_as_zero"
+    },
+    {
+      "name": "gte_to_gt",
+      "bug_category": "strict_gt_boundary_off_by_one"
+    },
+    {
+      "name": "lte_to_lt",
+      "bug_category": "strict_gt_boundary_off_by_one"
+    },
+    {
+      "name": "gt_to_gte",
+      "bug_category": "strict_gt_boundary_off_by_one"
+    },
+    {
+      "name": "lt_to_lte",
+      "bug_category": "strict_gt_boundary_off_by_one"
+    },
+    {
+      "name": "eq_literal_to_like",
+      "bug_category": "case_sensitive_predicate"
+    },
+    {
+      "name": "drop_order_tiebreaker",
+      "bug_category": "tie_breaking_order_bug"
+    },
+    {
+      "name": "invert_order_direction",
+      "bug_category": "tie_breaking_order_bug"
+    },
+    {
+      "name": "drop_null_guard",
+      "bug_category": "three_valued_null_neq_trap"
+    },
+    {
+      "name": "drop_distinct",
+      "bug_category": "missing_distinct_on_join"
+    },
+    {
+      "name": "max_to_sum",
+      "bug_category": "sum_fanout_vs_max"
+    },
+    {
+      "name": "min_to_sum",
+      "bug_category": "sum_fanout_vs_max"
+    },
+    {
+      "name": "left_join_filter_to_where",
+      "bug_category": "where_clause_nullifies_left_join"
+    },
+    {
+      "name": "null_as_match",
+      "bug_category": "null_measurement_misclassified"
+    },
+    {
+      "name": "drop_where_conjunct",
+      "bug_category": "missing_filter"
+    }
+  ],
+  "date_function_scope": {
+    "gold_queries_using_strftime_datetime_date_julianday": 634,
+    "share": 0.681
+  },
+  "gold_vs_gold": {
+    "answerable_total": 931,
+    "single_db_passed": 931,
+    "db_plus_subsets_passed": 931,
+    "single_db_runtime_seconds": 8.779,
+    "db_plus_subsets_runtime_seconds": 9.296
+  },
+  "mutants": {
+    "generated": 3503,
+    "dropped": {
+      "not_applicable": 14186,
+      "unchanged": 0,
+      "parse_error": 0
+    },
+    "non_equivalent": 1080,
+    "equivalent_or_undetermined": 2423,
+    "rejected_by_gate_subsets_but_not_oracle": 11,
+    "single_db_runtime_seconds": 34.451,
+    "db_plus_subsets_extra_runtime_seconds": 28.15
+  },
+  "false_accept": {
+    "single_db": {
+      "false_accepts": 195,
+      "non_equivalent_mutants": 1080,
+      "false_accept_rate": 0.1806
+    },
+    "db_plus_subsets": {
+      "false_accepts": 83,
+      "non_equivalent_mutants": 1080,
+      "false_accept_rate": 0.0769
+    }
+  },
+  "false_accept_by_operator": {
+    "count_distinct_to_count": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 23,
+        "false_accept_rate": 0.0
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 23,
+        "false_accept_rate": 0.0
+      }
+    },
+    "left_to_inner_join": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      }
+    },
+    "count_col_to_count_star": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      }
+    },
+    "avg_to_sum_div_count_star": {
+      "single": {
+        "false_accepts": 2,
+        "non_equivalent_mutants": 2,
+        "false_accept_rate": 1.0
+      },
+      "multi": {
+        "false_accepts": 1,
+        "non_equivalent_mutants": 2,
+        "false_accept_rate": 0.5
+      }
+    },
+    "avg_coalesce_zero": {
+      "single": {
+        "false_accepts": 3,
+        "non_equivalent_mutants": 3,
+        "false_accept_rate": 1.0
+      },
+      "multi": {
+        "false_accepts": 2,
+        "non_equivalent_mutants": 3,
+        "false_accept_rate": 0.6667
+      }
+    },
+    "gte_to_gt": {
+      "single": {
+        "false_accepts": 18,
+        "non_equivalent_mutants": 104,
+        "false_accept_rate": 0.1731
+      },
+      "multi": {
+        "false_accepts": 11,
+        "non_equivalent_mutants": 104,
+        "false_accept_rate": 0.1058
+      }
+    },
+    "lte_to_lt": {
+      "single": {
+        "false_accepts": 1,
+        "non_equivalent_mutants": 108,
+        "false_accept_rate": 0.0093
+      },
+      "multi": {
+        "false_accepts": 1,
+        "non_equivalent_mutants": 108,
+        "false_accept_rate": 0.0093
+      }
+    },
+    "gt_to_gte": {
+      "single": {
+        "false_accepts": 86,
+        "non_equivalent_mutants": 105,
+        "false_accept_rate": 0.819
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 105,
+        "false_accept_rate": 0.0
+      }
+    },
+    "lt_to_lte": {
+      "single": {
+        "false_accepts": 1,
+        "non_equivalent_mutants": 24,
+        "false_accept_rate": 0.0417
+      },
+      "multi": {
+        "false_accepts": 1,
+        "non_equivalent_mutants": 24,
+        "false_accept_rate": 0.0417
+      }
+    },
+    "eq_literal_to_like": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      }
+    },
+    "drop_order_tiebreaker": {
+      "single": {
+        "false_accepts": 1,
+        "non_equivalent_mutants": 2,
+        "false_accept_rate": 0.5
+      },
+      "multi": {
+        "false_accepts": 1,
+        "non_equivalent_mutants": 2,
+        "false_accept_rate": 0.5
+      }
+    },
+    "invert_order_direction": {
+      "single": {
+        "false_accepts": 8,
+        "non_equivalent_mutants": 272,
+        "false_accept_rate": 0.0294
+      },
+      "multi": {
+        "false_accepts": 7,
+        "non_equivalent_mutants": 272,
+        "false_accept_rate": 0.0257
+      }
+    },
+    "drop_null_guard": {
+      "single": {
+        "false_accepts": 19,
+        "non_equivalent_mutants": 33,
+        "false_accept_rate": 0.5758
+      },
+      "multi": {
+        "false_accepts": 19,
+        "non_equivalent_mutants": 33,
+        "false_accept_rate": 0.5758
+      }
+    },
+    "drop_distinct": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 28,
+        "false_accept_rate": 0.0
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 28,
+        "false_accept_rate": 0.0
+      }
+    },
+    "max_to_sum": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 24,
+        "false_accept_rate": 0.0
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 24,
+        "false_accept_rate": 0.0
+      }
+    },
+    "min_to_sum": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 26,
+        "false_accept_rate": 0.0
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 26,
+        "false_accept_rate": 0.0
+      }
+    },
+    "left_join_filter_to_where": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      }
+    },
+    "null_as_match": {
+      "single": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      },
+      "multi": {
+        "false_accepts": 0,
+        "non_equivalent_mutants": 0,
+        "false_accept_rate": null
+      }
+    },
+    "drop_where_conjunct": {
+      "single": {
+        "false_accepts": 56,
+        "non_equivalent_mutants": 326,
+        "false_accept_rate": 0.1718
+      },
+      "multi": {
+        "false_accepts": 40,
+        "non_equivalent_mutants": 326,
+        "false_accept_rate": 0.1227
+      }
+    }
+  },
+  "false_accept_by_date_function_use": {
+    "date_fn": {
+      "single": {
+        "false_accepts": 148,
+        "non_equivalent_mutants": 774,
+        "false_accept_rate": 0.1912
+      },
+      "multi": {
+        "false_accepts": 70,
+        "non_equivalent_mutants": 774,
+        "false_accept_rate": 0.0904
+      }
+    },
+    "no_date_fn": {
+      "single": {
+        "false_accepts": 47,
+        "non_equivalent_mutants": 306,
+        "false_accept_rate": 0.1536
+      },
+      "multi": {
+        "false_accepts": 13,
+        "non_equivalent_mutants": 306,
+        "false_accept_rate": 0.0425
+      }
+    }
+  },
+  "examples_caught_only_by_subsets": [
+    {
+      "item_id": "96a829af0978aeef2a29366b",
+      "operator": "invert_order_direction",
+      "mutant_sql": "SELECT (SELECT labevents.valuenum FROM labevents WHERE labevents.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10016810 AND NOT admissions.dischtime IS NULL ORDER BY admissions.admittime DESC LIMIT 1) AND labevents.itemid IN (SELECT d_labitems.itemid FROM d_labitems WHERE d_labitems.label = 'calcium, total') AND labevents.charttime = (SELECT DISTINCT labevents.charttime FROM labevents WHERE labevents.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10016810 AND NOT admissions.dischtime IS NULL ORDER BY admissions.admittime DESC LIMIT 1) AND labevents.itemid IN (SELECT d_labitems.itemid FROM d_labitems WHERE d_labitems.label = 'calcium, total') ORDER BY labevents.charttime DESC LIMIT 1 OFFSET 1)) < (SELECT labevents.valuenum FROM labevents WHERE labevents.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10016810 AND NOT admissions.dischtime IS NULL ORDER BY admissions.admittime DESC LIMIT 1) AND labevents.itemid IN (SELECT d_labitems.itemid FROM d_labitems WHERE d_labitems.label = 'calcium, total') AND labevents.charttime = (SELECT DISTINCT labevents.charttime FROM labevents WHERE labevents.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10016810 AND NOT admissions.dischtime IS NULL ORDER BY admissions.admittime DESC LIMIT 1) AND labevents.itemid IN (SELECT d_labitems.itemid FROM d_labitems WHERE d_labitems.label = 'calcium, total') ORDER BY labevents.charttime ASC LIMIT 1))",
+      "reason": "counterexample db #4 mismatch: value (1,) vs gold (0,)"
+    },
+    {
+      "item_id": "e02703e99cca2a83c3ce8360",
+      "operator": "drop_where_conjunct",
+      "mutant_sql": "SELECT 24 * (STRFTIME('%J', '2100-12-31 23:59:00') - STRFTIME('%J', diagnoses_icd.charttime)) FROM diagnoses_icd WHERE diagnoses_icd.icd_code = (SELECT d_icd_diagnoses.icd_code FROM d_icd_diagnoses WHERE d_icd_diagnoses.long_title = 'unspecified essential hypertension') ORDER BY diagnoses_icd.charttime DESC LIMIT 1",
+      "reason": "counterexample db #1 mismatch: 1 rows vs 0 gold rows"
+    },
+    {
+      "item_id": "5ba5d822e1cd7d6ea2e879f5",
+      "operator": "drop_where_conjunct",
+      "mutant_sql": "SELECT 24 * (STRFTIME('%J', '2100-12-31 23:59:00') - STRFTIME('%J', diagnoses_icd.charttime)) FROM diagnoses_icd WHERE diagnoses_icd.icd_code = (SELECT d_icd_diagnoses.icd_code FROM d_icd_diagnoses WHERE d_icd_diagnoses.long_title = 'unspecified essential hypertension') ORDER BY diagnoses_icd.charttime DESC LIMIT 1",
+      "reason": "counterexample db #1 mismatch: 1 rows vs 0 gold rows"
+    },
+    {
+      "item_id": "a19666f04f957b696244b895",
+      "operator": "avg_to_sum_div_count_star",
+      "mutant_sql": "SELECT CAST(SUM(labevents.valuenum) AS REAL) / COUNT(*) FROM labevents WHERE labevents.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10006580 AND NOT admissions.dischtime IS NULL ORDER BY admissions.admittime ASC LIMIT 1) AND labevents.itemid IN (SELECT d_labitems.itemid FROM d_labitems WHERE d_labitems.label = 'magnesium')",
+      "reason": "counterexample db #2 mismatch: value (0.43333333333333335,) vs gold (1.3,)"
+    },
+    {
+      "item_id": "a19666f04f957b696244b895",
+      "operator": "avg_coalesce_zero",
+      "mutant_sql": "SELECT AVG(COALESCE(labevents.valuenum, 0)) FROM labevents WHERE labevents.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10006580 AND NOT admissions.dischtime IS NULL ORDER BY admissions.admittime ASC LIMIT 1) AND labevents.itemid IN (SELECT d_labitems.itemid FROM d_labitems WHERE d_labitems.label = 'magnesium')",
+      "reason": "counterexample db #2 mismatch: value (0.43333333333333335,) vs gold (1.3,)"
+    }
+  ],
+  "runtime_reference": {
+    "ehrsql_2024_real_runtime_seconds": 14.631,
+    "note": "14.631 s is the committed end-to-end run (gold-vs-gold, abstentions, BIRD audit) on a different machine; the criteria below compare single DB vs DB+subsets measured in this run."
+  },
+  "criteria": {
+    "single_db_reject_rate_on_non_equivalent": 0.8194,
+    "subsets_halve_false_accept_rate": true,
+    "gold_vs_gold_no_false_rejects": true,
+    "runtime_under_3x_baseline": true,
+    "success": true,
+    "kill": false
+  },
+  "runtime_seconds": 167.855
+}
