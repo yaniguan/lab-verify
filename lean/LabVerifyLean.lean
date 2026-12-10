@@ -1246,6 +1246,13 @@ private def sampleCleanDag : ProtocolDAGCheck :=
     startPairs := [(0, 0), (1, 0), (2, 10), (3, 15)] }
 
 #guard (verifyProtocolDAG sampleCleanDag).isNone == true
+#guard checkTopologicalRank sampleCleanDag.edges sampleCleanDag.rankOf == true
+#guard checkHazardConfluence sampleCleanDag.nodes sampleCleanDag.edges sampleCleanDag.sharedSourceWells == true
+#guard checkNodeHygiene ({ stepId := 0, op := .transfer, tipMounted := true, capOpen := true, containerSealed := false, reagentThawed := true }) == true
+#guard checkDAGHygieneSafety sampleCleanDag.nodes == true
+#guard checkWellBoundsOnDAG sampleCleanDag.nodes sampleCleanDag.edges ({ wellId := 0, initVolNl := 500000, capVolNl := 1000000 }) == true
+#guard checkDAGVolumeSafety sampleCleanDag.nodes sampleCleanDag.edges sampleCleanDag.wells == true
+#guard checkDAGVolumeAndHygieneSafety sampleCleanDag.nodes sampleCleanDag.edges sampleCleanDag.wells == true
 -- Cycle rejection
 #guard (match verifyProtocolDAG { sampleCleanDag with
           edges := sampleCleanDag.edges ++ [{ src := 3, dst := 0 }] } with
