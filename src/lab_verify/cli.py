@@ -12,6 +12,7 @@ import time
 from typing import Any, Sequence
 
 from .lean_gate import verify_lean
+from .llm_dag_compiler import compile_nonstandard_protocol, select_default_llm_backend
 from .mcp_gate import (
     AUTH_MODE_ED25519,
     AUTH_MODE_HMAC,
@@ -21,6 +22,7 @@ from .mcp_gate import (
     mint_mcp_envelope,
     verify_mcp_envelope,
 )
+from .protocol_dag import verify_protocol_dag
 from .protocol_gate import verify_protocol
 from .sql_gate import (
     EXPERIMENTS,
@@ -233,6 +235,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replay compiled .olean output through leanchecker when --lean succeeds.",
     )
     parser.add_argument("--protocol", type=Path, default=None, help="Benchtop protocol JSON file to verify.")
+    parser.add_argument(
+        "--protocol-dag",
+        type=Path,
+        default=None,
+        help="Canonical autolab-protocol-dag/v1 JSON file to formally verify.",
+    )
+    parser.add_argument(
+        "--compile-protocol",
+        type=str,
+        default=None,
+        help="Non-standard bench prose string or text/markdown/CSV file to compile and verify as a ProtocolDAG.",
+    )
+    parser.add_argument(
+        "--max-repairs",
+        type=int,
+        default=3,
+        help="Maximum CEGAR verifier-guided repair iterations for --compile-protocol (default: 3).",
+    )
     parser.add_argument(
         "--mcp-mint",
         type=str,
@@ -743,6 +763,76 @@ def _run_mcp_verify_subcommand(sub_argv: Sequence[str]) -> int:
     return 0 if verdict.passed else 1
 
 
+def _run_dag_compile_subcommand(sub_argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="lab-verify dag-compile",
+        description="Compile non-standard benchtop prose/markdown/CSV into a verified autolab-protocol-dag/v1 ProtocolDAG.",
+    )
+    parser.add_argument("input_target", help="Raw protocol string or file path.")
+    parser.add_argument("--max-repairs", type=int, default=3, help="Max CEGAR repair rounds (default: 3).")
+    parser.add_argument("--prefer-live-llm", action="store_true", help="Use live OpenAI/Gemini/Anthropic API if key is set.")
+    parser.add_argument("--check-lean-kernel", action="store_true", help="Cross-check compiled DAG against lab-verify-lean.")
+    parser.add_argument("--lean-kernel-bin", type=Path, default=None, help="Path to lab-verify-lean binary.")
+    parser.add_argument("--mermaid", action="store_true", help="Emit Mermaid flowchart TD on success.")
+    parser.add_argument("--dot", action="store_true", help="Emit Graphviz DOT on success.")
+    parser.add_argument("-o", "--output", type=Path, default=None, help="Write compiled ProtocolDAG JSON to file.")
+    parser.add_argument("--json", action="store_true", help="Emit full CompilationResult JSON.")
+    ns = parser.parse_args(sub_argv)
+
+    cand_path = Path(ns.input_target)
+    raw_text = (
+        cand_path.read_text(encoding="utf-8")
+        if ("\n" not in ns.input_target and cand_path.exists() and cand_path.is_file())
+        else ns.input_target
+    )
+    backend = select_default_llm_backend(prefer_live_api=ns.prefer_live_llm)
+    res = compile_nonstandard_protocol(
+        raw_text,
+        backend=backend,
+        max_repairs=ns.max_repairs,
+        crosscheck_lean=ns.check_lean_kernel,
+        lean_kernel_bin=None if ns.lean_kernel_bin is None else str(ns.lean_kernel_bin),
+    )
+    if ns.output is not None and res.dag is not None:
+        ns.output.parent.mkdir(parents=True, exist_ok=True)
+        ns.output.write_text(res.dag.to_json(indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    if ns.json:
+        print(json.dumps(res.to_dict(), indent=2))
+    elif ns.mermaid and res.dag is not None:
+        print(res.dag.to_mermaid())
+    elif ns.dot and res.dag is not None:
+        print(res.dag.to_dot())
+    else:
+        status = "PASS" if res.passed else f"FAIL ({res.verdict.layer})"
+        print(f"{status}: {res.verdict.reason}")
+    return 0 if res.passed else 1
+
+
+def _run_dag_verify_subcommand(sub_argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="lab-verify dag-verify",
+        description="Formally verify an autolab-protocol-dag/v1 JSON file.",
+    )
+    parser.add_argument("dag_path", type=Path, help="Path to ProtocolDAG JSON file.")
+    parser.add_argument("--check-lean-kernel", action="store_true", help="Cross-check against lab-verify-lean binary.")
+    parser.add_argument("--lean-kernel-bin", type=Path, default=None, help="Explicit path to lab-verify-lean binary.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON VerifyVerdict.")
+    ns = parser.parse_args(sub_argv)
+
+    verdict = verify_protocol_dag(
+        ns.dag_path,
+        crosscheck_lean=ns.check_lean_kernel,
+        lean_kernel_bin=ns.lean_kernel_bin,
+    )
+    if ns.json:
+        print(json.dumps(verdict.to_dict(), indent=2))
+    else:
+        status = "PASS" if verdict.passed else f"FAIL ({verdict.layer})"
+        print(f"{status}: {verdict.reason}")
+    return 0 if verdict.passed else 1
+
+
 def main(argv: Sequence[str] | None = None, *, default_candidates: Path | None = None) -> int:
     effective_argv = list(sys.argv[1:] if argv is None else argv)
     if effective_argv:
@@ -750,6 +840,10 @@ def main(argv: Sequence[str] | None = None, *, default_candidates: Path | None =
             return _run_mcp_mint_subcommand(effective_argv[1:])
         if effective_argv[0] == "mcp-verify":
             return _run_mcp_verify_subcommand(effective_argv[1:])
+        if effective_argv[0] == "dag-compile":
+            return _run_dag_compile_subcommand(effective_argv[1:])
+        if effective_argv[0] == "dag-verify":
+            return _run_dag_verify_subcommand(effective_argv[1:])
 
     args = build_parser().parse_args(effective_argv)
     repo_root = Path(__file__).resolve().parents[2]
@@ -853,6 +947,39 @@ def main(argv: Sequence[str] | None = None, *, default_candidates: Path | None =
         else:
             print(f"{'PASS' if verdict.passed else 'FAIL'}: {verdict.reason}")
         return 0 if verdict.passed else 1
+
+    if args.protocol_dag is not None:
+        verdict = verify_protocol_dag(
+            args.protocol_dag,
+            crosscheck_lean=args.check_lean_kernel,
+            lean_kernel_bin=args.lean_kernel_bin,
+        )
+        if args.json:
+            print(json.dumps(verdict.to_dict(), indent=2))
+        else:
+            status = "PASS" if verdict.passed else f"FAIL ({verdict.layer})"
+            print(f"{status}: {verdict.reason}")
+        return 0 if verdict.passed else 1
+
+    if args.compile_protocol is not None:
+        cand_p = Path(args.compile_protocol)
+        raw_text = (
+            cand_p.read_text(encoding="utf-8")
+            if ("\n" not in args.compile_protocol and cand_p.exists() and cand_p.is_file())
+            else args.compile_protocol
+        )
+        comp = compile_nonstandard_protocol(
+            raw_text,
+            max_repairs=args.max_repairs,
+            crosscheck_lean=args.check_lean_kernel,
+            lean_kernel_bin=None if args.lean_kernel_bin is None else str(args.lean_kernel_bin),
+        )
+        if args.json:
+            print(json.dumps(comp.to_dict(), indent=2))
+        else:
+            status = "PASS" if comp.passed else f"FAIL ({comp.verdict.layer})"
+            print(f"{status}: {comp.verdict.reason}")
+        return 0 if comp.passed else 1
 
     if args.protocol is not None:
         verdict = verify_protocol(args.protocol)

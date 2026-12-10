@@ -42,6 +42,26 @@ from .lean_gate import (
     strip_lean_comments,
     verify_lean,
 )
+from .format_frontends import (
+    compile_any_protocol,
+    compile_eln_to_dag,
+    compile_opentrons_to_dag,
+    compile_rehearsal_to_dag,
+    compile_xdl_to_dag,
+    detect_protocol_format,
+)
+from .llm_dag_compiler import (
+    AnthropicDAGBackend,
+    CallableDAGBackend,
+    CompilationResult,
+    CounterexampleFeedback,
+    GeminiDAGBackend,
+    HybridGrammarLLMBackend,
+    LLMBackend,
+    OpenAICompatibleDAGBackend,
+    compile_nonstandard_protocol,
+    select_default_llm_backend,
+)
 from .open_benchmarks import (
     OPEN_BENCHMARK_SPECS,
     OpenBenchmarkSpec,
@@ -102,6 +122,35 @@ from .properties import (
     non_empty,
     unique_column,
 )
+from .protocol_dag import (
+    PROTOCOL_DAG_SCHEMA_VERSION,
+    STEP_OP_CODES,
+    CapSealThermalRule,
+    DAGAnalysisReport,
+    DependencyEdge,
+    DeterministicRuleEngine,
+    NoVagueQuantityRule,
+    PipetteCapacityRule,
+    ProtocolDAG,
+    ProtocolStepNode,
+    RetroactiveClauseOrderRule,
+    TipHygieneRule,
+    UnitCanonicalizationRule,
+    WellDeclaration,
+    WellDeltaSpec,
+    analyze_protocol_dag,
+    build_protocol_dag,
+    compute_topological_ranks,
+    compute_transitive_reduction,
+    crosscheck_protocol_dag_lean_batch,
+    detect_vague_quantity,
+    parse_duration_to_s,
+    parse_temperature_to_milli_c,
+    parse_volume_to_nl,
+    solve_temporal_schedule,
+    synthesize_ssa_hazard_edges,
+    verify_protocol_dag,
+)
 from .protocol_gate import verify_protocol
 from .sql_gate import (
     EXPERIMENTS,
@@ -136,7 +185,7 @@ from .verdict import Verdict, VerifyVerdict
 
 
 def verify(domain: str, target: Any, **kwargs: Any) -> VerifyVerdict:
-    """Unified verification entry point across `'sql'`, `'lean'`, `'protocol'`, `'mcp'`, and `'hardware'` targets."""
+    """Unified verification entry point across `'sql'`, `'lean'`, `'protocol'`, `'dag'`, `'mcp'`, and `'hardware'` targets."""
     key = domain.strip().lower()
     if key == "sql":
         con = kwargs.pop("con", None) or build_db()
@@ -145,16 +194,24 @@ def verify(domain: str, target: Any, **kwargs: Any) -> VerifyVerdict:
         return verify_lean(target, **kwargs)
     if key == "protocol":
         return verify_protocol(target, **kwargs)
+    if key in ("dag", "protocol-dag", "protocol_dag"):
+        return verify_protocol_dag(target, **kwargs)
     if key == "mcp":
         return verify_mcp_envelope(target, **kwargs)
     if key in ("hardware", "interlock", "hw"):
         return check_hardware_command_interlock(target, **kwargs).to_verdict()
     raise ValueError(
-        f"unknown verification domain {domain!r} (expected 'sql', 'lean', 'protocol', 'mcp', or 'hardware')"
+        f"unknown verification domain {domain!r} (expected 'sql', 'lean', 'protocol', 'dag', 'mcp', or 'hardware')"
     )
 
 
 __all__ = [
+    "compile_any_protocol",
+    "compile_eln_to_dag",
+    "compile_opentrons_to_dag",
+    "compile_rehearsal_to_dag",
+    "compile_xdl_to_dag",
+    "detect_protocol_format",
     "ACTION_ALLOW",
     "ACTION_BLOCK",
     "ACTION_SAFE_HOLD",
@@ -272,6 +329,43 @@ __all__ = [
     "verify_open_lean_item",
     "verify_open_sql_item",
     "verify_protocol",
+    "verify_protocol_dag",
     "verify_sql",
     "verify_supervisor_cosignature",
+    "AnthropicDAGBackend",
+    "CallableDAGBackend",
+    "CapSealThermalRule",
+    "CompilationResult",
+    "CounterexampleFeedback",
+    "DAGAnalysisReport",
+    "DependencyEdge",
+    "DeterministicRuleEngine",
+    "GeminiDAGBackend",
+    "HybridGrammarLLMBackend",
+    "LLMBackend",
+    "NoVagueQuantityRule",
+    "OpenAICompatibleDAGBackend",
+    "PROTOCOL_DAG_SCHEMA_VERSION",
+    "PipetteCapacityRule",
+    "ProtocolDAG",
+    "ProtocolStepNode",
+    "RetroactiveClauseOrderRule",
+    "STEP_OP_CODES",
+    "TipHygieneRule",
+    "UnitCanonicalizationRule",
+    "WellDeclaration",
+    "WellDeltaSpec",
+    "analyze_protocol_dag",
+    "build_protocol_dag",
+    "compile_nonstandard_protocol",
+    "compute_topological_ranks",
+    "compute_transitive_reduction",
+    "crosscheck_protocol_dag_lean_batch",
+    "detect_vague_quantity",
+    "parse_duration_to_s",
+    "parse_temperature_to_milli_c",
+    "parse_volume_to_nl",
+    "select_default_llm_backend",
+    "solve_temporal_schedule",
+    "synthesize_ssa_hazard_edges",
 ]
