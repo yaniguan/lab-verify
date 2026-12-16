@@ -222,6 +222,135 @@ private def evalDagFields (rest : List String) : Bool × String :=
   | _ =>
     (false, "REJECT\tdag\tinvalid_tsv_arity\texpected 9-column DAG TSV line")
 
+private def parseStrListComma (s : String) : List String :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then []
+  else (c.splitOn ",").map cleanStr |>.filter (fun x => !x.isEmpty)
+
+private def parseOptStr (s : String) : Option String :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then none else some c
+
+private def parseOptNat (s : String) : Option (Option Nat) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then some none
+  else (parseNatField c).map some
+
+private def parseFuzzyTrap (s : String) : Option LabVerifyLean.FuzzyVal :=
+  match (cleanStr s).splitOn ":" with
+  | [aS, bS, cS, dS] =>
+    match parseIntField aS, parseIntField bS, parseIntField cS, parseIntField dS with
+    | some a, some b, some c, some d =>
+      some { suppLo := a, coreLo := b, coreHi := c, suppHi := d, label := "tsv" }
+    | _, _, _, _ => none
+  | _ => none
+
+private def parseOptFuzzyTrap (s : String) : Option (Option LabVerifyLean.FuzzyVal) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then some none
+  else (parseFuzzyTrap c).map some
+
+private def parseFuzzyWellsSpec (s : String) : Option (List LabVerifyLean.FuzzyWellSpec) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then some []
+  else
+    (c.splitOn ";").mapM (fun item =>
+      match item.splitOn "," with
+      | [wS, initS, deadS, capS] =>
+        match parseNatField wS, parseIntField initS, parseIntField deadS, parseIntField capS with
+        | some wid, some initV, some deadV, some capV =>
+          some { wellId := wid, initVolNl := initV, deadVolNl := deadV, capVolNl := capV }
+        | _, _, _, _ => none
+      | _ => none)
+
+private def parseFuzzyWellDeltas (s : String) : Option (List LabVerifyLean.FuzzyWellDelta) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then some []
+  else
+    (c.splitOn "+").mapM (fun item =>
+      match item.splitOn "@" with
+      | [wS, trapS, tolS] =>
+        match parseNatField wS, parseFuzzyTrap trapS, parseIntField tolS with
+        | some wid, some fv, some tol =>
+          some { wellId := wid, deltaVolNl := fv, pipTolNl := tol }
+        | _, _, _ => none
+      | _ => none)
+
+private def parseFuzzyNodesSpec (s : String) : Option (List LabVerifyLean.FuzzyDagNode) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then some []
+  else
+    (c.splitOn ";").mapM (fun item =>
+      match item.splitOn "," with
+      | [idS, opS, rS, wS, dS, durS, hygS, evWS, evRS, sensS] =>
+        match parseNatField idS,
+              (parseNatField opS).bind LabVerifyLean.StepOp.ofCode,
+              parseNatListPlus rS,
+              parseNatListPlus wS,
+              parseFuzzyWellDeltas dS,
+              parseFuzzyTrap durS,
+              (parseNatField hygS).bind LabVerifyLean.HygieneState.ofCode,
+              parseOptNat evWS,
+              parseIntField evRS with
+        | some sid, some op, some rs, some ws, some ds, some dur, some hyg, some evW, some evR =>
+          some { stepId := sid
+                 op := op
+                 reads := rs
+                 writes := ws
+                 wellDeltas := ds
+                 durationS := dur
+                 hygieneState := hyg
+                 evapWellIdOpt := evW
+                 evapNlPerHour := evR
+                 sensorIdRequired := parseOptStr sensS }
+        | _, _, _, _, _, _, _, _, _ => none
+      | _ => none)
+
+private def parseFuzzyEdgesSpec (s : String) : Option (List LabVerifyLean.FuzzyDagEdge) :=
+  let c := cleanStr s
+  if c.isEmpty || c == "_" then some []
+  else
+    (c.splitOn ";").mapM (fun item =>
+      match item.splitOn "," with
+      | [srcS, dstS, minS, maxS] =>
+        match parseNatField srcS, parseNatField dstS, parseFuzzyTrap minS, parseOptFuzzyTrap maxS with
+        | some u, some v, some minFv, some maxOpt =>
+          some { src := u, dst := v, minLagS := minFv, maxLagSOpt := maxOpt }
+        | _, _, _, _ => none
+      | _ => none)
+
+private def evalFuzzyDagFields (rest : List String) : Bool × String :=
+  match rest with
+  | [sensStr, sharedStr, wellsStr, nodesStr, edgesStr, ranksStr, startsStr] =>
+    match parseNatListComma sharedStr,
+          parseFuzzyWellsSpec wellsStr,
+          parseFuzzyNodesSpec nodesStr,
+          parseFuzzyEdgesSpec edgesStr,
+          parseNatPairsSpec ranksStr,
+          parseNatPairsSpec startsStr with
+    | some sharedWs, some wells, some nodes, some edges, some rankPs, some startPs =>
+      let fdag : LabVerifyLean.FuzzyProtocolDAG :=
+        { nodes := nodes
+          edges := edges
+          wells := wells
+          sharedSourceWells := sharedWs
+          rankPairs := rankPs
+          startPairs := startPs
+          availableSensors := parseStrListComma sensStr }
+      match LabVerifyLean.verifyFuzzyProtocolDAG fdag with
+      | .necessarilySafe slack =>
+        (true, s!"OK\tfdag\tNECESSARILY_SAFE\t{slack}")
+      | .coreSafeNeedsNarrowing rule _ =>
+        (true, s!"OK\tfdag\tCORE_SAFE_NEEDS_NARROWING\t{rule}")
+      | .epistemicSensorRequired sid stepId =>
+        (false, s!"REJECT\tfdag\tEPISTEMIC_SENSOR_REQUIRED\t{sid}\t{stepId}")
+      | .necessarilyUnsafe v =>
+        (false, s!"REJECT\tfdag\tNECESSARILY_UNSAFE\t{v.rule}\t{v.detail}")
+    | _, _, _, _, _, _ =>
+      (false, "REJECT\tfdag\tinvalid_tsv_fields\tmalformed field in FDAG TSV line")
+  | _ =>
+    (false, "REJECT\tfdag\tinvalid_tsv_arity\texpected 8-column FDAG TSV line")
+
 private def evalTsvLine (line : String) : Bool × String :=
   let trimmed := (line.trimAsciiEnd).toString
   let fields := trimmed.splitOn "\t"
@@ -243,8 +372,9 @@ private def evalTsvLine (line : String) : Bool × String :=
       (false, "REJECT\tmcp\tinvalid_tsv_fields\tmalformed integer or boolean field in MCP TSV line")
   | "HW" :: rest => evalHwFields rest
   | "DAG" :: rest => evalDagFields rest
+  | "FDAG" :: rest => evalFuzzyDagFields rest
   | _ =>
-    (false, "REJECT\tmcp\tinvalid_tsv_command\texpected MCP, HW, or DAG TSV line")
+    (false, "REJECT\tmcp\tinvalid_tsv_command\texpected MCP, HW, DAG, or FDAG TSV line")
 
 def main (args : List String) : IO UInt32 := do
   match args with

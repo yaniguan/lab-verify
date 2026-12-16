@@ -1289,4 +1289,891 @@ private def sampleCleanDag : ProtocolDAGCheck :=
         | some v => v.rule == "dag_deterministic_rule_violation"
         | none => false)
 
+/-! ## Section 5: `FuzzyProtocolDAG` Verifiable Fuzzy-Modal DAG IR (`α`-Cuts, Parallel Bounds & Sensor Firewall) -/
+
+/-- Exact fixed-point closed integer interval `[lo, hi]` (nanoliters `nL`, seconds `s`, tenths of `°C`). -/
+@[ext]
+structure FuzzyInterval where
+  lo : Int
+  hi : Int
+  deriving DecidableEq, Repr
+
+def FuzzyInterval.mem (x : Int) (iv : FuzzyInterval) : Prop :=
+  iv.lo ≤ x ∧ x ≤ iv.hi
+
+def FuzzyInterval.add (a b : FuzzyInterval) : FuzzyInterval :=
+  { lo := a.lo + b.lo, hi := a.hi + b.hi }
+
+def FuzzyInterval.sub (a b : FuzzyInterval) : FuzzyInterval :=
+  let loBound : Int := a.lo - b.hi
+  let hiBound : Int := a.hi - b.lo
+  { lo := loBound, hi := hiBound }
+
+def FuzzyInterval.intersect (a b : FuzzyInterval) : Option FuzzyInterval :=
+  if max a.lo b.lo ≤ min a.hi b.hi then
+    some { lo := max a.lo b.lo, hi := min a.hi b.hi }
+  else
+    none
+
+theorem fuzzyInterval_add_mem_sound {a b : FuzzyInterval} {x y : Int}
+    (hx : a.mem x) (hy : b.mem y) : (a.add b).mem (x + y) := by
+  simp only [FuzzyInterval.mem, FuzzyInterval.add] at *
+  omega
+
+theorem fuzzyInterval_sub_mem_sound {a b : FuzzyInterval} {x y : Int}
+    (hx : a.mem x) (hy : b.mem y) : (a.sub b).mem (x - y) := by
+  simp only [FuzzyInterval.mem, FuzzyInterval.sub] at *
+  omega
+
+theorem fuzzyInterval_intersect_none_disjoint {a b : FuzzyInterval}
+    (hnone : FuzzyInterval.intersect a b = none) :
+    ∀ x : Int, ¬(a.mem x ∧ b.mem x) := by
+  unfold FuzzyInterval.intersect at hnone
+  split at hnone
+  · contradiction
+  · intro x ⟨hxa, hxb⟩
+    simp only [FuzzyInterval.mem] at hxa hxb
+    omega
+
+/-- Trapezoidal fuzzy quantity `⟨suppLo, coreLo, coreHi, suppHi⟩` over exact scaled integers:
+    - `[coreLo, coreHi]` (`α = 1000‰`) is the `1`-cut canonical core.
+    - `[suppLo, suppHi]` (`α = 0‰`) is the `0`-cut plausible support envelope. -/
+structure FuzzyVal where
+  suppLo : Int
+  coreLo : Int
+  coreHi : Int
+  suppHi : Int
+  label  : String := "crisp"
+  deriving DecidableEq, Repr
+
+def FuzzyVal.wfB (q : FuzzyVal) : Bool :=
+  decide (q.suppLo ≤ q.coreLo ∧ q.coreLo ≤ q.coreHi ∧ q.coreHi ≤ q.suppHi)
+
+def FuzzyVal.crisp (v : Int) (lbl : String := "crisp") : FuzzyVal :=
+  { suppLo := v, coreLo := v, coreHi := v, suppHi := v, label := lbl }
+
+def FuzzyVal.withTol (v tol : Int) (lbl : String := "tol") : FuzzyVal :=
+  let t : Int := if 0 ≤ tol then tol else 0
+  { suppLo := v - t, coreLo := v, coreHi := v, suppHi := v + t, label := lbl }
+
+def FuzzyVal.coreInterval (q : FuzzyVal) : FuzzyInterval :=
+  { lo := q.coreLo, hi := q.coreHi }
+
+def FuzzyVal.supportInterval (q : FuzzyVal) : FuzzyInterval :=
+  { lo := q.suppLo, hi := q.suppHi }
+
+def FuzzyVal.defuzzCore (q : FuzzyVal) : Int :=
+  (q.coreLo + q.coreHi) / 2
+
+/-- Conservative outward-rounded permille `α`-cut (`alphaPermille ∈ 0..1000`). -/
+def FuzzyVal.alphaCut (q : FuzzyVal) (alphaPermille : Nat) : FuzzyInterval :=
+  { lo := q.suppLo + ((q.coreLo - q.suppLo) * min (alphaPermille : Int) 1000) / 1000
+    hi := q.suppHi - ((q.suppHi - q.coreHi) * min (alphaPermille : Int) 1000) / 1000 }
+
+theorem alphaCut_zero (q : FuzzyVal) :
+    q.alphaCut 0 = q.supportInterval := by
+  have hm0 : min ((0 : Nat) : Int) 1000 = 0 := by decide
+  ext <;> simp only [FuzzyVal.alphaCut, FuzzyVal.supportInterval, hm0,
+                     Int.mul_zero, Int.zero_ediv, Int.add_zero, Int.sub_zero]
+
+theorem alphaCut_thousand (q : FuzzyVal) :
+    q.alphaCut 1000 = q.coreInterval := by
+  have h1 : ((q.coreLo - q.suppLo) * 1000) / 1000 = q.coreLo - q.suppLo :=
+    Int.mul_ediv_cancel (q.coreLo - q.suppLo) (by decide)
+  have h2 : ((q.suppHi - q.coreHi) * 1000) / 1000 = q.suppHi - q.coreHi :=
+    Int.mul_ediv_cancel (q.suppHi - q.coreHi) (by decide)
+  have hm : min ((1000 : Nat) : Int) 1000 = 1000 := by decide
+  ext <;> simp only [FuzzyVal.alphaCut, FuzzyVal.coreInterval, hm, h1, h2] <;> omega
+
+/-- Fundamental Antitone Nesting Theorem of `α`-cuts:
+    Higher confidence `a2 ≥ a1` yields a nested sub-interval `[q]_{a2} ⊆ [q]_{a1}`. -/
+theorem alphaCut_antitone (q : FuzzyVal) (hwf : q.wfB = true)
+    {a1 a2 : Nat} (hle : a1 ≤ a2) :
+    ∀ x : Int, (q.alphaCut a2).mem x → (q.alphaCut a1).mem x := by
+  simp only [FuzzyVal.wfB, decide_eq_true_eq] at hwf
+  intro x hx
+  simp only [FuzzyVal.alphaCut, FuzzyInterval.mem] at *
+  have hmle : min (a1 : Int) 1000 ≤ min (a2 : Int) 1000 := by omega
+  have hd1 : 0 ≤ q.coreLo - q.suppLo := by omega
+  have hd2 : 0 ≤ q.suppHi - q.coreHi := by omega
+  have hmul1 : (q.coreLo - q.suppLo) * min (a1 : Int) 1000 ≤
+               (q.coreLo - q.suppLo) * min (a2 : Int) 1000 :=
+    Int.mul_le_mul_of_nonneg_left hmle hd1
+  have hmul2 : (q.suppHi - q.coreHi) * min (a1 : Int) 1000 ≤
+               (q.suppHi - q.coreHi) * min (a2 : Int) 1000 :=
+    Int.mul_le_mul_of_nonneg_left hmle hd2
+  have hdiv1 : ((q.coreLo - q.suppLo) * min (a1 : Int) 1000) / 1000 ≤
+               ((q.coreLo - q.suppLo) * min (a2 : Int) 1000) / 1000 :=
+    Int.ediv_le_ediv (by decide) hmul1
+  have hdiv2 : ((q.suppHi - q.coreHi) * min (a1 : Int) 1000) / 1000 ≤
+               ((q.suppHi - q.coreHi) * min (a2 : Int) 1000) / 1000 :=
+    Int.ediv_le_ediv (by decide) hmul2
+  omega
+
+theorem defuzzCore_mem_core (q : FuzzyVal) (hwf : q.wfB = true) :
+    q.coreInterval.mem q.defuzzCore := by
+  simp only [FuzzyVal.wfB, decide_eq_true_eq] at hwf
+  simp only [FuzzyVal.coreInterval, FuzzyVal.defuzzCore, FuzzyInterval.mem]
+  omega
+
+theorem defuzzCore_mem_support (q : FuzzyVal) (hwf : q.wfB = true) :
+    q.supportInterval.mem q.defuzzCore := by
+  have hcore := defuzzCore_mem_core q hwf
+  rw [← alphaCut_thousand q] at hcore
+  have h0 := alphaCut_antitone q hwf (a1 := 0) (a2 := 1000) (by decide) q.defuzzCore hcore
+  rwa [alphaCut_zero q] at h0
+
+/-- Contextual fuzzy meet (`q1 ⊓ q2`) combining a linguistic modifier with a parenthetical range hint. -/
+def FuzzyVal.meet (q1 q2 : FuzzyVal) : Option FuzzyVal :=
+  match FuzzyInterval.intersect q1.supportInterval q2.supportInterval with
+  | none => none
+  | some supp =>
+    match FuzzyInterval.intersect q1.coreInterval q2.coreInterval with
+    | some core =>
+      some { suppLo := supp.lo, coreLo := max supp.lo core.lo,
+             coreHi := min supp.hi core.hi, suppHi := supp.hi,
+             label := q1.label ++ "⊓" ++ q2.label }
+    | none =>
+      some { suppLo := supp.lo, coreLo := supp.lo,
+             coreHi := supp.hi, suppHi := supp.hi,
+             label := q1.label ++ "⊓" ++ q2.label }
+
+theorem fuzzyMeet_none_implies_contradiction {q1 q2 : FuzzyVal}
+    (hnone : FuzzyVal.meet q1 q2 = none) :
+    ∀ x : Int, ¬(q1.supportInterval.mem x ∧ q2.supportInterval.mem x) := by
+  unfold FuzzyVal.meet at hnone
+  cases hs : FuzzyInterval.intersect q1.supportInterval q2.supportInterval with
+  | none => exact fuzzyInterval_intersect_none_disjoint hs
+  | some supp =>
+    rw [hs] at hnone
+    cases hc : FuzzyInterval.intersect q1.coreInterval q2.coreInterval <;>
+      simp [hc] at hnone
+
+def clampFuzzyToCore (q : FuzzyVal) : FuzzyVal :=
+  { suppLo := q.coreLo, coreLo := q.coreLo, coreHi := q.coreHi, suppHi := q.coreHi,
+    label := q.label ++ "[core]" }
+
+theorem clampFuzzyToCore_wf (q : FuzzyVal) (hwf : q.wfB = true) :
+    (clampFuzzyToCore q).wfB = true := by
+  simp [FuzzyVal.wfB, clampFuzzyToCore] at *
+  omega
+
+/-- Grounded wet-lab fuzzy lexicon constants (exact `nL`, `s`, `0.1 °C`). -/
+def fuzzyRoomTemp : FuzzyVal :=
+  { suppLo := 180, coreLo := 210, coreHi := 240, suppHi := 270, label := "~RT" }
+
+def fuzzyColdRoom : FuzzyVal :=
+  { suppLo := 20, coreLo := 35, coreHi := 50, suppHi := 80, label := "~cold_room" }
+
+def fuzzyOnIce : FuzzyVal :=
+  { suppLo := 0, coreLo := 0, coreHi := 20, suppHi := 40, label := "~on_ice" }
+
+def fuzzyBody37C : FuzzyVal :=
+  { suppLo := 365, coreLo := 368, coreHi := 372, suppHi := 375, label := "~37C" }
+
+def fuzzyOvernight : FuzzyVal :=
+  { suppLo := 28800, coreLo := 43200, coreHi := 50400, suppHi := 64800, label := "~overnight(8-18h)" }
+
+def fuzzyBrieflyWash : FuzzyVal :=
+  { suppLo := 10, coreLo := 20, coreHi := 45, suppHi := 90, label := "~briefly_wash" }
+
+def fuzzyBrieflyDry : FuzzyVal :=
+  { suppLo := 180, coreLo := 600, coreHi := 900, suppHi := 1200, label := "~briefly_dry" }
+
+def fuzzyImmediatelyLag : FuzzyVal :=
+  { suppLo := 0, coreLo := 0, coreHi := 5, suppHi := 15, label := "~immediately" }
+
+/-- Algebraic hygiene interlock mode eliminating raw `: Bool` state projections. -/
+inductive HygieneState where
+  | openWithTipThawed
+  | sealedClosed
+  | openPassiveThawed
+  | frozenUnthawed
+  | unsealedOpenNoTip
+  deriving DecidableEq, Repr
+
+def HygieneState.ofCode : Nat → Option HygieneState
+  | 0 => some .openWithTipThawed
+  | 1 => some .sealedClosed
+  | 2 => some .openPassiveThawed
+  | 3 => some .frozenUnthawed
+  | 4 => some .unsealedOpenNoTip
+  | _ => none
+
+/-- Well specification with explicit dead-volume reserve `deadVolNl` and capacity `capVolNl`. -/
+structure FuzzyWellSpec where
+  wellId    : Nat
+  initVolNl : Int
+  deadVolNl : Int := 0
+  capVolNl  : Int
+  deriving DecidableEq, Repr
+
+/-- Signed fuzzy volume transfer/drain delta with irreducible metrological `±pipTolNl`. -/
+structure FuzzyWellDelta where
+  wellId     : Nat
+  deltaVolNl : FuzzyVal
+  pipTolNl   : Int := 0
+  deriving DecidableEq, Repr
+
+/-- Causal DAG step node carrying fuzzy duration, fuzzy volume deltas, hygiene enum, and modal sensor contract. -/
+structure FuzzyDagNode where
+  stepId           : Nat
+  op               : StepOp
+  reads            : List Nat := []
+  writes           : List Nat := []
+  wellDeltas       : List FuzzyWellDelta := []
+  durationS        : FuzzyVal := FuzzyVal.crisp 1
+  hygieneState     : HygieneState := .openWithTipThawed
+  evapWellIdOpt    : Option Nat := none
+  evapNlPerHour    : Int := 0
+  sensorIdRequired : Option String := none
+  phenomenonLabel  : Option String := none
+  deriving DecidableEq, Repr
+
+/-- Causal DAG dependency edge with fuzzy minimum wait `minLagS` and optional fuzzy maximum quench deadline `maxLagSOpt`. -/
+structure FuzzyDagEdge where
+  src        : Nat
+  dst        : Nat
+  minLagS    : FuzzyVal := FuzzyVal.crisp 0
+  maxLagSOpt : Option FuzzyVal := none
+  deriving DecidableEq, Repr
+
+/-- Complete verifiable fuzzy-modal DAG packet (replaces `ProtocolDAGCheck.noUnresolvedVague : Bool`). -/
+structure FuzzyProtocolDAG where
+  nodes             : List FuzzyDagNode
+  edges             : List FuzzyDagEdge
+  wells             : List FuzzyWellSpec
+  sharedSourceWells : List Nat := []
+  rankPairs         : List (Nat × Nat) := []
+  startPairs        : List (Nat × Nat) := []
+  availableSensors  : List String := []
+  deriving DecidableEq, Repr
+
+/-- 4-valued Possibility (`Π`) / Necessity (`N`) & Epistemic Sensor verification verdict. -/
+inductive FuzzyDagVerdict where
+  | necessarilySafe (preservedSlackS : Int)
+  | coreSafeNeedsNarrowing (tailRule : String) (narrowedDag : FuzzyProtocolDAG)
+  | epistemicSensorRequired (missingSensorId : String) (stepId : Nat)
+  | necessarilyUnsafe (violation : RegimeViolation)
+  deriving DecidableEq, Repr
+
+def fuzzyEdgesToSimple (edges : List FuzzyDagEdge) : List DagEdge :=
+  edges.map (fun e => { src := e.src, dst := e.dst })
+
+def FuzzyProtocolDAG.rankOf (dag : FuzzyProtocolDAG) : Nat → Nat :=
+  lookupNatPair dag.rankPairs
+
+def FuzzyProtocolDAG.startOf (dag : FuzzyProtocolDAG) : Nat → Nat :=
+  lookupNatPair dag.startPairs
+
+def fuzzyNodeDuration (nodes : List FuzzyDagNode) (sid : Nat) : FuzzyVal :=
+  match nodes.find? (fun n => n.stepId == sid) with
+  | some n => n.durationS
+  | none => FuzzyVal.crisp 0
+
+def FuzzyProtocolDAG.durOf (dag : FuzzyProtocolDAG) : Nat → FuzzyVal :=
+  fuzzyNodeDuration dag.nodes
+
+def hasUniqueFuzzyStepIds : List FuzzyDagNode → Bool
+  | [] => true
+  | n :: rest => !(rest.any (fun m => decide (m.stepId == n.stepId))) && hasUniqueFuzzyStepIds rest
+
+def allFuzzyEdgeEndpointsExist (nodes : List FuzzyDagNode) (edges : List FuzzyDagEdge) : Bool :=
+  edges.all (fun e =>
+    nodes.any (fun n => decide (n.stepId == e.src)) &&
+    nodes.any (fun n => decide (n.stepId == e.dst)))
+
+def fuzzyNodeTrapezoidsWf (n : FuzzyDagNode) : Bool :=
+  n.durationS.wfB && n.wellDeltas.all (fun d => d.deltaVolNl.wfB)
+
+def fuzzyEdgeTrapezoidsWf (e : FuzzyDagEdge) : Bool :=
+  e.minLagS.wfB &&
+  match e.maxLagSOpt with
+  | none => true
+  | some mq => mq.wfB
+
+def checkFuzzyDagWellFormed (dag : FuzzyProtocolDAG) : Bool :=
+  !dag.nodes.isEmpty &&
+  hasUniqueFuzzyStepIds dag.nodes &&
+  allFuzzyEdgeEndpointsExist dag.nodes dag.edges &&
+  dag.nodes.all fuzzyNodeTrapezoidsWf &&
+  dag.edges.all fuzzyEdgeTrapezoidsWf
+
+/-- Locate the first node whose phenomenological `sensorIdRequired` is absent from `availableSensors`. -/
+def findUndischargedModalSensorOnNode (availableSensors : List String) (n : FuzzyDagNode) :
+    Option (Nat × String) :=
+  match n.sensorIdRequired with
+  | none => none
+  | some sid =>
+    if availableSensors.any (fun s => s == sid) then none
+    else some (n.stepId, sid)
+
+def findUndischargedModalSensor (nodes : List FuzzyDagNode) (availableSensors : List String) :
+    Option (Nat × String) :=
+  nodes.findSome? (findUndischargedModalSensorOnNode availableSensors)
+
+def checkFuzzyModalSensors (nodes : List FuzzyDagNode) (availableSensors : List String) : Bool :=
+  (findUndischargedModalSensor nodes availableSensors).isNone
+
+/-- Algebraic hygiene interlock check over `HygieneState`. -/
+def checkFuzzyNodeHygiene (n : FuzzyDagNode) : Bool :=
+  if n.op.isLiquidOp then
+    decide (n.hygieneState == .openWithTipThawed)
+  else if n.op.isAgitationOrThermal then
+    decide (n.hygieneState == .sealedClosed)
+  else if n.op.isAspirateLike then
+    decide (n.hygieneState == .openWithTipThawed)
+  else
+    decide (n.hygieneState != .frozenUnthawed)
+
+def checkFuzzyDAGHygiene (nodes : List FuzzyDagNode) : Bool :=
+  nodes.all checkFuzzyNodeHygiene
+
+def isFuzzyPureSharedDrain (sharedSources : List Nat) (n : FuzzyDagNode) (wid : Nat) : Bool :=
+  sharedSources.any (fun s => decide (s == wid)) &&
+  !(n.writes.any (fun w => decide (w == wid))) &&
+  n.wellDeltas.all (fun d =>
+    if d.wellId == wid then
+      let tol : Int := max 0 d.pipTolNl
+      decide (d.deltaVolNl.suppHi + tol ≤ 0)
+    else
+      true)
+
+def fuzzyNodeDeltaWells (n : FuzzyDagNode) : List Nat :=
+  let deltaWids := n.wellDeltas.filter (fun d =>
+      decide (d.deltaVolNl.suppLo != 0 || d.deltaVolNl.suppHi != 0 || d.pipTolNl != 0))
+    |>.map (·.wellId)
+  match n.evapWellIdOpt with
+  | some ew => if 0 < n.evapNlPerHour && n.hygieneState != .sealedClosed then ew :: deltaWids else deltaWids
+  | none => deltaWids
+
+def fuzzyNodeEffectiveWrites (n : FuzzyDagNode) : List Nat :=
+  n.writes ++ fuzzyNodeDeltaWells n
+
+def fuzzyConflictsOnResource (sharedSources : List Nat) (u v : FuzzyDagNode) (r : Nat) : Bool :=
+  let uWrites := (fuzzyNodeEffectiveWrites u).any (fun x => decide (x == r))
+  let vWrites := (fuzzyNodeEffectiveWrites v).any (fun x => decide (x == r))
+  let uReads  := u.reads.any (fun x => decide (x == r))
+  let vReads  := v.reads.any (fun x => decide (x == r))
+  let rawOrWarOrWaw := (uWrites && vReads) || (uReads && vWrites) || (uWrites && vWrites)
+  rawOrWarOrWaw && !(isFuzzyPureSharedDrain sharedSources u r && isFuzzyPureSharedDrain sharedSources v r)
+
+def hasFuzzyResourceConflict (sharedSources : List Nat) (u v : FuzzyDagNode) : Bool :=
+  let candidates := fuzzyNodeEffectiveWrites u ++ u.reads ++ fuzzyNodeEffectiveWrites v ++ v.reads
+  candidates.any (fuzzyConflictsOnResource sharedSources u v)
+
+def checkFuzzyHazardConfluence (nodes : List FuzzyDagNode) (edges : List FuzzyDagEdge)
+    (sharedSources : List Nat := []) : Bool :=
+  let simpleEdges := fuzzyEdgesToSimple edges
+  let fuel := nodes.length + simpleEdges.length
+  nodes.all (fun u =>
+    nodes.all (fun v =>
+      if u.stepId == v.stepId then
+        true
+      else if hasFuzzyResourceConflict sharedSources u v then
+        dagHasCausalPath simpleEdges fuel u.stepId v.stepId ||
+        dagHasCausalPath simpleEdges fuel v.stepId u.stepId
+      else
+        true))
+
+/-- Effective `α`-cut signed volume delta interval `[lo - tol, hi + tol]` for a single `FuzzyWellDelta`. -/
+def fuzzyDeltaIntervalAtAlpha (alphaPermille : Nat) (d : FuzzyWellDelta) : FuzzyInterval :=
+  let iv := d.deltaVolNl.alphaCut alphaPermille
+  let tol : Int := max 0 d.pipTolNl
+  { lo := iv.lo - tol, hi := iv.hi + tol }
+
+/-- Signed unsealed evaporation volume delta `[-evapHi, -evapLo]` on well `wid` at confidence `α`. -/
+def fuzzyEvapSignedAtAlpha (alphaPermille : Nat) (n : FuzzyDagNode) (wid : Nat) : FuzzyInterval :=
+  match n.evapWellIdOpt with
+  | none => { lo := 0, hi := 0 }
+  | some ew =>
+    if ew != wid || n.hygieneState == .sealedClosed || n.evapNlPerHour ≤ 0 then
+      { lo := 0, hi := 0 }
+    else
+      let durIv := n.durationS.alphaCut alphaPermille
+      let evapLo : Int := (n.evapNlPerHour * max 0 durIv.lo) / 3600
+      let evapHi : Int := (n.evapNlPerHour * max 0 durIv.hi + 3599) / 3600
+      { lo := -evapHi, hi := -evapLo }
+
+/-- Net signed `α`-cut volume delta interval of node `n` on well `wid`. -/
+def fuzzyNodeWellDeltaAtAlpha (alphaPermille : Nat) (n : FuzzyDagNode) (wid : Nat) : FuzzyInterval :=
+  let initIv : FuzzyInterval := { lo := 0, hi := 0 }
+  let base : FuzzyInterval := n.wellDeltas.foldl (fun (acc : FuzzyInterval) d =>
+    if d.wellId == wid then FuzzyInterval.add acc (fuzzyDeltaIntervalAtAlpha alphaPermille d) else acc)
+    initIv
+  FuzzyInterval.add base (fuzzyEvapSignedAtAlpha alphaPermille n wid)
+
+def fuzzyNodeTouchesWell (n : FuzzyDagNode) (wid : Nat) : Bool :=
+  n.wellDeltas.any (fun d => decide (d.wellId == wid)) ||
+  match n.evapWellIdOpt with
+  | some ew => decide (ew == wid) && decide (0 < n.evapNlPerHour) && decide (n.hygieneState != .sealedClosed)
+  | none => false
+
+def sumFuzzyNodesLo (alphaPermille : Nat) (ns : List FuzzyDagNode) (wid : Nat) : Int :=
+  ns.foldl (fun acc n => acc + (fuzzyNodeWellDeltaAtAlpha alphaPermille n wid).lo) 0
+
+def sumFuzzyNodesHi (alphaPermille : Nat) (ns : List FuzzyDagNode) (wid : Nat) : Int :=
+  ns.foldl (fun acc n => acc + (fuzzyNodeWellDeltaAtAlpha alphaPermille n wid).hi) 0
+
+def sumFuzzyParallelNegLo (alphaPermille : Nat) (ns : List FuzzyDagNode) (wid : Nat) : Int :=
+  ns.foldl (fun acc n =>
+    let dLo : Int := (fuzzyNodeWellDeltaAtAlpha alphaPermille n wid).lo
+    if dLo < 0 then acc + dLo else acc) 0
+
+def sumFuzzyParallelPosHi (alphaPermille : Nat) (ns : List FuzzyDagNode) (wid : Nat) : Int :=
+  ns.foldl (fun acc n =>
+    let dHi : Int := (fuzzyNodeWellDeltaAtAlpha alphaPermille n wid).hi
+    if dHi > 0 then acc + dHi else acc) 0
+
+/-- Parallel-branch conservative minimum volume on well `w` immediately after step `s` at `α`-cut. -/
+def fuzzyStepMinVolAtAlpha (alphaPermille : Nat) (nodes : List FuzzyDagNode)
+    (edges : List FuzzyDagEdge) (w : FuzzyWellSpec) (s : FuzzyDagNode) : Int :=
+  let simpleEdges := fuzzyEdgesToSimple edges
+  let fuel := nodes.length + simpleEdges.length
+  let ancestors := nodes.filter (fun u =>
+    decide (u.stepId != s.stepId) && dagHasCausalPath simpleEdges fuel u.stepId s.stepId)
+  let parallel := nodes.filter (fun p =>
+    decide (p.stepId != s.stepId) &&
+    !dagHasCausalPath simpleEdges fuel p.stepId s.stepId &&
+    !dagHasCausalPath simpleEdges fuel s.stepId p.stepId)
+  w.initVolNl +
+    sumFuzzyNodesLo alphaPermille ancestors w.wellId +
+    sumFuzzyParallelNegLo alphaPermille parallel w.wellId +
+    (fuzzyNodeWellDeltaAtAlpha alphaPermille s w.wellId).lo
+
+/-- Parallel-branch conservative maximum volume on well `w` immediately after step `s` at `α`-cut. -/
+def fuzzyStepMaxVolAtAlpha (alphaPermille : Nat) (nodes : List FuzzyDagNode)
+    (edges : List FuzzyDagEdge) (w : FuzzyWellSpec) (s : FuzzyDagNode) : Int :=
+  let simpleEdges := fuzzyEdgesToSimple edges
+  let fuel := nodes.length + simpleEdges.length
+  let ancestors := nodes.filter (fun u =>
+    decide (u.stepId != s.stepId) && dagHasCausalPath simpleEdges fuel u.stepId s.stepId)
+  let parallel := nodes.filter (fun p =>
+    decide (p.stepId != s.stepId) &&
+    !dagHasCausalPath simpleEdges fuel p.stepId s.stepId &&
+    !dagHasCausalPath simpleEdges fuel s.stepId p.stepId)
+  w.initVolNl +
+    sumFuzzyNodesHi alphaPermille ancestors w.wellId +
+    sumFuzzyParallelPosHi alphaPermille parallel w.wellId +
+    (fuzzyNodeWellDeltaAtAlpha alphaPermille s w.wellId).hi
+
+def fuzzyFinalWellIntervalAtAlpha (alphaPermille : Nat) (nodes : List FuzzyDagNode)
+    (w : FuzzyWellSpec) : FuzzyInterval :=
+  { lo := w.initVolNl + sumFuzzyNodesLo alphaPermille nodes w.wellId
+    hi := w.initVolNl + sumFuzzyNodesHi alphaPermille nodes w.wellId }
+
+def allFuzzyReferencedWellsDeclared (nodes : List FuzzyDagNode) (wells : List FuzzyWellSpec) : Bool :=
+  nodes.all (fun n =>
+    n.wellDeltas.all (fun d => wells.any (fun w => decide (w.wellId == d.wellId))) &&
+    match n.evapWellIdOpt with
+    | none => true
+    | some ew => wells.any (fun w => decide (w.wellId == ew)))
+
+def checkFuzzyWellBoundsAtAlpha (alphaPermille : Nat) (nodes : List FuzzyDagNode)
+    (edges : List FuzzyDagEdge) (w : FuzzyWellSpec) : Bool :=
+  let initOk := decide (0 ≤ w.deadVolNl ∧ w.deadVolNl ≤ w.initVolNl ∧ w.initVolNl ≤ w.capVolNl)
+  let finIv := fuzzyFinalWellIntervalAtAlpha alphaPermille nodes w
+  let finalOk := decide (w.deadVolNl ≤ finIv.lo ∧ finIv.hi ≤ w.capVolNl)
+  let stepsOk := nodes.all (fun s =>
+    if fuzzyNodeTouchesWell s w.wellId then
+      let lo := fuzzyStepMinVolAtAlpha alphaPermille nodes edges w s
+      let hi := fuzzyStepMaxVolAtAlpha alphaPermille nodes edges w s
+      decide (w.deadVolNl ≤ lo ∧ hi ≤ w.capVolNl)
+    else
+      true)
+  initOk && finalOk && stepsOk
+
+def checkFuzzyDAGVolumeAtAlpha (alphaPermille : Nat) (nodes : List FuzzyDagNode)
+    (edges : List FuzzyDagEdge) (wells : List FuzzyWellSpec) : Bool :=
+  allFuzzyReferencedWellsDeclared nodes wells &&
+  wells.all (checkFuzzyWellBoundsAtAlpha alphaPermille nodes edges)
+
+/-- Conservative `α`-cut temporal difference-bound check along edge `e`:
+    `start(src) + [dur(src)]_α.hi + [minLag]_α.hi ≤ start(dst)` and
+    (if `maxLagSOpt = some mq`) `start(dst) ≤ start(src) + [dur(src)]_α.lo + [mq]_α.lo`. -/
+def checkFuzzyEdgeTemporalAtAlpha (alphaPermille : Nat) (durOf : Nat → FuzzyVal)
+    (startS : Nat → Nat) (e : FuzzyDagEdge) : Bool :=
+  let srcStart : Int := (startS e.src : Int)
+  let dstStart : Int := (startS e.dst : Int)
+  let durIv := (durOf e.src).alphaCut alphaPermille
+  let minLagIv := e.minLagS.alphaCut alphaPermille
+  let minOk := decide (srcStart + durIv.hi + minLagIv.hi ≤ dstStart)
+  let maxOk := match e.maxLagSOpt with
+    | none => true
+    | some maxQ => decide (dstStart ≤ srcStart + durIv.lo + (maxQ.alphaCut alphaPermille).lo)
+  minOk && maxOk
+
+def checkFuzzyTemporalScheduleAtAlpha (alphaPermille : Nat) (edges : List FuzzyDagEdge)
+    (durOf : Nat → FuzzyVal) (startS : Nat → Nat) : Bool :=
+  edges.all (checkFuzzyEdgeTemporalAtAlpha alphaPermille durOf startS)
+
+def fuzzyProtocolDAGChecksAtAlpha (alphaPermille : Nat) (dag : FuzzyProtocolDAG) :
+    List (Bool × RegimeViolation) :=
+  [ (checkFuzzyDagWellFormed dag,
+      { rule := "fuzzy_dag_well_formed_graph",
+        detail := "fuzzy protocol DAG is empty, has duplicate step IDs, dangling edges, or malformed fuzzy trapezoids" }),
+    (checkTopologicalRank (fuzzyEdgesToSimple dag.edges) dag.rankOf,
+      { rule := "fuzzy_dag_topological_cycle_or_rank_fault",
+        detail := "topological rank witness failed (directed cycle or rank(src) >= rank(dst))" }),
+    (checkFuzzyHazardConfluence dag.nodes dag.edges dag.sharedSourceWells,
+      { rule := "fuzzy_dag_unscheduled_hazard_race",
+        detail := "conflicting RAW/WAR/WAW operations on a shared well lack causal ordering" }),
+    (checkFuzzyDAGHygiene dag.nodes,
+      { rule := "fuzzy_dag_hygiene_interlock_fault",
+        detail := "step hygiene state violates liquid tip/open-cap, sealed thermal/agitation, or thaw interlock" }),
+    (checkFuzzyDAGVolumeAtAlpha alphaPermille dag.nodes dag.edges dag.wells,
+      { rule := "fuzzy_dag_volume_bounds_or_parallel_underflow",
+        detail := "fuzzy α-cut well volume underflows deadVolNl, overflows capVolNl, or exhausts parallel shared reservoir" }),
+    (checkFuzzyTemporalScheduleAtAlpha alphaPermille dag.edges dag.durOf dag.startOf,
+      { rule := "fuzzy_dag_temporal_schedule_fault",
+        detail := "schedule witness violates α-cut minimum incubation lag or maximum quench deadline" }) ]
+
+def checkFuzzyDAGAtAlpha (alphaPermille : Nat) (dag : FuzzyProtocolDAG) : Option RegimeViolation :=
+  firstViolation (fuzzyProtocolDAGChecksAtAlpha alphaPermille dag)
+
+/-- Auto-narrowing transformation clamping fuzzy linguistic spreads to `[coreLo, coreHi]` while
+    preserving irreducible hardware metrological tolerances `±pipTolNl`. -/
+def narrowFuzzyWellDeltaToCore (d : FuzzyWellDelta) : FuzzyWellDelta :=
+  { d with deltaVolNl := clampFuzzyToCore d.deltaVolNl }
+
+def narrowFuzzyNodeToCore (n : FuzzyDagNode) : FuzzyDagNode :=
+  { n with
+    wellDeltas := n.wellDeltas.map narrowFuzzyWellDeltaToCore
+    durationS  := clampFuzzyToCore n.durationS }
+
+def narrowFuzzyEdgeToCore (e : FuzzyDagEdge) : FuzzyDagEdge :=
+  { e with
+    minLagS    := clampFuzzyToCore e.minLagS
+    maxLagSOpt := e.maxLagSOpt.map clampFuzzyToCore }
+
+def narrowFuzzyProtocolDAGToCore (dag : FuzzyProtocolDAG) : FuzzyProtocolDAG :=
+  { dag with
+    nodes := dag.nodes.map narrowFuzzyNodeToCore
+    edges := dag.edges.map narrowFuzzyEdgeToCore }
+
+def fuzzyDagTotalSlackS (nodes : List FuzzyDagNode) : Int :=
+  nodes.foldl (fun acc n =>
+    let spread : Int := n.durationS.suppHi - n.durationS.suppLo
+    if 0 < spread then acc + spread else acc) 0
+
+/-- 4-valued `FuzzyProtocolDAG` verifier with modal sensor firewall and core auto-narrowing. -/
+def verifyFuzzyProtocolDAG (dag : FuzzyProtocolDAG) : FuzzyDagVerdict :=
+  match findUndischargedModalSensor dag.nodes dag.availableSensors with
+  | some (sid, missingSensor) => .epistemicSensorRequired missingSensor sid
+  | none =>
+    match checkFuzzyDAGAtAlpha 0 dag with
+    | none => .necessarilySafe (fuzzyDagTotalSlackS dag.nodes)
+    | some supportViol =>
+      let narrowed := narrowFuzzyProtocolDAGToCore dag
+      match checkFuzzyDAGAtAlpha 0 narrowed with
+      | none => .coreSafeNeedsNarrowing supportViol.rule narrowed
+      | some coreViol => .necessarilyUnsafe coreViol
+
+/-! ### Machine-Checked Soundness & Boundary Denial Theorems for `FuzzyProtocolDAG` -/
+
+theorem checkFuzzyDAGAtAlpha_none_iff (alphaPermille : Nat) (dag : FuzzyProtocolDAG) :
+    checkFuzzyDAGAtAlpha alphaPermille dag = none ↔
+      (checkFuzzyDagWellFormed dag = true ∧
+       checkTopologicalRank (fuzzyEdgesToSimple dag.edges) dag.rankOf = true ∧
+       checkFuzzyHazardConfluence dag.nodes dag.edges dag.sharedSourceWells = true ∧
+       checkFuzzyDAGHygiene dag.nodes = true ∧
+       checkFuzzyDAGVolumeAtAlpha alphaPermille dag.nodes dag.edges dag.wells = true ∧
+       checkFuzzyTemporalScheduleAtAlpha alphaPermille dag.edges dag.durOf dag.startOf = true) := by
+  unfold checkFuzzyDAGAtAlpha fuzzyProtocolDAGChecksAtAlpha
+  simp only [firstViolation_cons, firstViolation_nil, and_true]
+
+theorem findUndischargedModalSensor_some_of_mem
+    (nodes : List FuzzyDagNode) (availableSensors : List String)
+    (n : FuzzyDagNode) (sensorId : String)
+    (hmem : n ∈ nodes)
+    (hreq : n.sensorIdRequired = some sensorId)
+    (hmiss : availableSensors.any (fun s => s == sensorId) = false) :
+    ∃ sid missingSid, findUndischargedModalSensor nodes availableSensors = some (sid, missingSid) := by
+  unfold findUndischargedModalSensor
+  induction nodes with
+  | nil => cases hmem
+  | cons hd tl ih =>
+    simp only [List.findSome?_cons]
+    cases hhd : findUndischargedModalSensorOnNode availableSensors hd with
+    | some pair => exact ⟨pair.1, pair.2, rfl⟩
+    | none =>
+      cases hmem with
+      | head _ =>
+        simp [findUndischargedModalSensorOnNode, hreq, hmiss] at hhd
+      | tail _ htl => exact ih htl
+
+/-- Theorem 1 (Epistemic Sensor Firewall): Any `FuzzyProtocolDAG` containing a node with an
+    undischarged `sensorIdRequired` is unconditionally blocked as `.epistemicSensorRequired`
+    and can NEVER return `.necessarilySafe` or `.coreSafeNeedsNarrowing`. -/
+theorem fuzzy_dag_missing_sensor_blocked
+    (dag : FuzzyProtocolDAG) (n : FuzzyDagNode) (sensorId : String)
+    (hmem : n ∈ dag.nodes)
+    (hreq : n.sensorIdRequired = some sensorId)
+    (hmiss : dag.availableSensors.any (fun s => s == sensorId) = false) :
+    ∃ missingSid stepId,
+      verifyFuzzyProtocolDAG dag = .epistemicSensorRequired missingSid stepId := by
+  unfold verifyFuzzyProtocolDAG
+  rcases findUndischargedModalSensor_some_of_mem dag.nodes dag.availableSensors n sensorId hmem hreq hmiss
+    with ⟨sid, missingSid, hfind⟩
+  rw [hfind]
+  exact ⟨missingSid, sid, rfl⟩
+
+/-- Theorem 2 (`0`-Cut Necessity Soundness): Whenever `verifyFuzzyProtocolDAG` returns
+    `.necessarilySafe slack`, all modal sensor obligations are discharged and all 6 structural,
+    topological, Bernstein hazard-confluence, hygiene, parallel `0`-cut volume, and `0`-cut
+    temporal schedule gates hold across the full support envelope. -/
+theorem fuzzy_dag_necessarily_safe_sound
+    (dag : FuzzyProtocolDAG) {slack : Int}
+    (hok : verifyFuzzyProtocolDAG dag = .necessarilySafe slack) :
+    checkFuzzyModalSensors dag.nodes dag.availableSensors = true ∧
+    checkFuzzyDAGAtAlpha 0 dag = none ∧
+    slack = fuzzyDagTotalSlackS dag.nodes := by
+  unfold verifyFuzzyProtocolDAG at hok
+  cases hsens : findUndischargedModalSensor dag.nodes dag.availableSensors with
+  | some pair =>
+    rw [hsens] at hok
+    contradiction
+  | none =>
+    rw [hsens] at hok
+    cases h0 : checkFuzzyDAGAtAlpha 0 dag with
+    | none =>
+      rw [h0] at hok
+      injection hok with hslack
+      refine ⟨?_, rfl, hslack.symm⟩
+      simp [checkFuzzyModalSensors, hsens]
+    | some sv =>
+      rw [h0] at hok
+      dsimp only [] at hok
+      cases hnar : checkFuzzyDAGAtAlpha 0 (narrowFuzzyProtocolDAGToCore dag) <;>
+        (rw [hnar] at hok; contradiction)
+
+/-- Theorem 3 (Core Auto-Narrowing Soundness): Whenever `verifyFuzzyProtocolDAG` returns
+    `.coreSafeNeedsNarrowing rule narrowed`, all modal sensor obligations are discharged and
+    the narrowed DAG `narrowed = narrowFuzzyProtocolDAGToCore dag` passes full `0`-cut safety
+    verification (`checkFuzzyDAGAtAlpha 0 narrowed = none`). -/
+theorem fuzzy_dag_narrowing_sound
+    (dag : FuzzyProtocolDAG) {rule : String} {narrowed : FuzzyProtocolDAG}
+    (hok : verifyFuzzyProtocolDAG dag = .coreSafeNeedsNarrowing rule narrowed) :
+    narrowed = narrowFuzzyProtocolDAGToCore dag ∧
+    checkFuzzyModalSensors dag.nodes dag.availableSensors = true ∧
+    checkFuzzyDAGAtAlpha 0 narrowed = none := by
+  unfold verifyFuzzyProtocolDAG at hok
+  cases hsens : findUndischargedModalSensor dag.nodes dag.availableSensors with
+  | some pair =>
+    rw [hsens] at hok
+    contradiction
+  | none =>
+    rw [hsens] at hok
+    cases h0 : checkFuzzyDAGAtAlpha 0 dag with
+    | none =>
+      rw [h0] at hok
+      contradiction
+    | some sv =>
+      rw [h0] at hok
+      dsimp only [] at hok
+      cases hnar : checkFuzzyDAGAtAlpha 0 (narrowFuzzyProtocolDAGToCore dag) with
+      | none =>
+        rw [hnar] at hok
+        injection hok with _ hdag
+        subst hdag
+        refine ⟨rfl, ?_, hnar⟩
+        simp [checkFuzzyModalSensors, hsens]
+      | some cv =>
+        rw [hnar] at hok
+        contradiction
+
+theorem fuzzyEdgesToSimple_narrow (edges : List FuzzyDagEdge) :
+    fuzzyEdgesToSimple (edges.map narrowFuzzyEdgeToCore) = fuzzyEdgesToSimple edges := by
+  induction edges with
+  | nil => rfl
+  | cons hd tl ih =>
+    simp [fuzzyEdgesToSimple, narrowFuzzyEdgeToCore]
+
+/-- Boundary denial theorem: Any `FuzzyProtocolDAG` whose edges contain a directed cycle is never
+    classified as `.necessarilySafe` or `.coreSafeNeedsNarrowing`. -/
+theorem fuzzy_dag_cyclic_denied
+    (dag : FuzzyProtocolDAG) (u : Nat)
+    (hcycle : DagPath (fuzzyEdgesToSimple dag.edges) u u) :
+    (∀ slack, verifyFuzzyProtocolDAG dag ≠ .necessarilySafe slack) ∧
+    (∀ rule narrowed, verifyFuzzyProtocolDAG dag ≠ .coreSafeNeedsNarrowing rule narrowed) := by
+  constructor
+  · intro slack hsafe
+    have ⟨_, h0, _⟩ := fuzzy_dag_necessarily_safe_sound dag hsafe
+    have hrank := ((checkFuzzyDAGAtAlpha_none_iff 0 dag).mp h0).2.1
+    exact topological_rank_irreflexive (fuzzyEdgesToSimple dag.edges) dag.rankOf hrank u hcycle
+  · intro rule narrowed hnar
+    have ⟨heq, _, h0nar⟩ := fuzzy_dag_narrowing_sound dag hnar
+    subst heq
+    have hrank := ((checkFuzzyDAGAtAlpha_none_iff 0 (narrowFuzzyProtocolDAGToCore dag)).mp h0nar).2.1
+    simp only [narrowFuzzyProtocolDAGToCore, FuzzyProtocolDAG.rankOf] at hrank
+    rw [fuzzyEdgesToSimple_narrow] at hrank
+    exact topological_rank_irreflexive (fuzzyEdgesToSimple dag.edges) dag.rankOf hrank u hcycle
+
+/-! ### Embedded Lean 4 `fuzzy_dag_protocol` Syntax & Hygienic Macros -/
+
+section FuzzyDagDSL
+
+declare_syntax_cat fdag_qty
+syntax "crisp(" term ")"                                   : fdag_qty
+syntax "tol(" term:max "+-" term:max ")"                   : fdag_qty
+syntax "trap(" term "," term "," term "," term ";" str ")" : fdag_qty
+syntax "~" ident                                           : fdag_qty
+
+syntax "fdag_qty%" fdag_qty : term
+
+macro_rules
+  | `(fdag_qty% crisp($e))      => `(FuzzyVal.crisp $e)
+  | `(fdag_qty% tol($v +- $t))  => `(FuzzyVal.withTol $v $t)
+  | `(fdag_qty% trap($a, $b, $c, $d; $lbl)) =>
+      `({ suppLo := $a, coreLo := $b, coreHi := $c, suppHi := $d, label := $lbl : FuzzyVal })
+  | `(fdag_qty% ~roomTemp)      => `(fuzzyRoomTemp)
+  | `(fdag_qty% ~coldRoom)      => `(fuzzyColdRoom)
+  | `(fdag_qty% ~onIce)         => `(fuzzyOnIce)
+  | `(fdag_qty% ~body37C)       => `(fuzzyBody37C)
+  | `(fdag_qty% ~overnight)     => `(fuzzyOvernight)
+  | `(fdag_qty% ~brieflyWash)   => `(fuzzyBrieflyWash)
+  | `(fdag_qty% ~brieflyDry)    => `(fuzzyBrieflyDry)
+  | `(fdag_qty% ~immediately)   => `(fuzzyImmediatelyLag)
+
+macro "fuzzy_dag_protocol "
+    "with_wells " "[" ws:term,* "]"
+    "with_nodes " "[" ns:term,* "]"
+    "with_edges " "[" es:term,* "]"
+    "shared_wells " "[" shs:term,* "]"
+    "topo_ranks " "[" rks:term,* "]"
+    "schedule_starts " "[" sts:term,* "]"
+    "mounted_sensors " "[" sns:term,* "]" : term =>
+  `({ wells := [ $[$ws],* ]
+      nodes := [ $[$ns],* ]
+      edges := [ $[$es],* ]
+      sharedSourceWells := [ $[$shs],* ]
+      rankPairs := [ $[$rks],* ]
+      startPairs := [ $[$sts],* ]
+      availableSensors := [ $[$sns],* ] : FuzzyProtocolDAG })
+
+end FuzzyDagDSL
+
+/-! ### Compile-Time `#guard` & Non-Vacuity Witnesses for `FuzzyProtocolDAG` -/
+
+private def sampleFuzzySafeDag : FuzzyProtocolDAG :=
+  fuzzy_dag_protocol
+    with_wells [
+      { wellId := 0, initVolNl := 500000, deadVolNl := 20000, capVolNl := 1000000 },
+      { wellId := 1, initVolNl := 0,      deadVolNl := 0,     capVolNl := 300000 },
+      { wellId := 2, initVolNl := 0,      deadVolNl := 0,     capVolNl := 300000 }
+    ]
+    with_nodes [
+      { stepId := 0, op := .transfer, reads := [0], writes := [1],
+        wellDeltas := [
+          { wellId := 0, deltaVolNl := fdag_qty% trap(-52000, -50000, -50000, -48000; "~50uL_drain"), pipTolNl := 1000 },
+          { wellId := 1, deltaVolNl := fdag_qty% trap(48000, 50000, 50000, 52000; "~50uL_fill"), pipTolNl := 1000 }
+        ],
+        durationS := fdag_qty% trap(4, 5, 6, 8; "~5s_xfer"),
+        hygieneState := .openWithTipThawed },
+      { stepId := 1, op := .transfer, reads := [0], writes := [2],
+        wellDeltas := [
+          { wellId := 0, deltaVolNl := fdag_qty% trap(-52000, -50000, -50000, -48000; "~50uL_drain"), pipTolNl := 1000 },
+          { wellId := 2, deltaVolNl := fdag_qty% trap(48000, 50000, 50000, 52000; "~50uL_fill"), pipTolNl := 1000 }
+        ],
+        durationS := fdag_qty% trap(4, 5, 6, 8; "~5s_xfer"),
+        hygieneState := .openWithTipThawed },
+      { stepId := 2, op := .measure, reads := [1, 2], writes := [1, 2],
+        durationS := fdag_qty% trap(30, 120, 180, 180; "bands_2_to_3_min"),
+        hygieneState := .openPassiveThawed,
+        sensorIdRequired := some "gel_tray_camera_rgb",
+        phenomenonLabel := some "protein_bands_optimal_intensity" }
+    ]
+    with_edges [
+      { src := 0, dst := 2, minLagS := fdag_qty% ~immediately, maxLagSOpt := some (fdag_qty% crisp(40)) },
+      { src := 1, dst := 2, minLagS := fdag_qty% ~immediately, maxLagSOpt := some (fdag_qty% crisp(40)) }
+    ]
+    shared_wells [0]
+    topo_ranks [(0, 0), (1, 0), (2, 1)]
+    schedule_starts [(0, 0), (1, 0), (2, 25)]
+    mounted_sensors ["gel_tray_camera_rgb"]
+
+/-- Parallel reservoir tail-underflow DAG (`Π(Safe) = 1`, `N(Safe) < 1`):
+    Reservoir 0 holds `120,000 nL` (`deadVolNl = 20,000 nL`).
+    Two parallel transfers each draw `trap(-52000, -45000, -45000, -40000)` (`±1,000 nL` pipTol):
+    - At `0`-cut Support (`α = 0‰`), parallel drain is `-53,000 * 2 = -106,000 nL`, leaving `14,000 nL < 20,000 nL`!
+    - At `1`-cut Core (`α = 1000‰`), parallel drain is `-46,000 * 2 = -92,000 nL`, leaving `28,000 nL ≥ 20,000 nL`! -/
+private def sampleFuzzyCoreSafeParallelDag : FuzzyProtocolDAG :=
+  { sampleFuzzySafeDag with
+    wells := [
+      { wellId := 0, initVolNl := 120000, deadVolNl := 20000, capVolNl := 1000000 },
+      { wellId := 1, initVolNl := 0,      deadVolNl := 0,     capVolNl := 300000 },
+      { wellId := 2, initVolNl := 0,      deadVolNl := 0,     capVolNl := 300000 }
+    ]
+    nodes := [
+      { stepId := 0, op := .transfer, reads := [0], writes := [1],
+        wellDeltas := [
+          { wellId := 0, deltaVolNl := fdag_qty% trap(-52000, -45000, -45000, -40000; "~45uL_drain"), pipTolNl := 1000 },
+          { wellId := 1, deltaVolNl := fdag_qty% trap(40000, 45000, 45000, 52000; "~45uL_fill"), pipTolNl := 1000 }
+        ],
+        durationS := fdag_qty% crisp(5),
+        hygieneState := .openWithTipThawed },
+      { stepId := 1, op := .transfer, reads := [0], writes := [2],
+        wellDeltas := [
+          { wellId := 0, deltaVolNl := fdag_qty% trap(-52000, -45000, -45000, -40000; "~45uL_drain"), pipTolNl := 1000 },
+          { wellId := 2, deltaVolNl := fdag_qty% trap(40000, 45000, 45000, 52000; "~45uL_fill"), pipTolNl := 1000 }
+        ],
+        durationS := fdag_qty% crisp(5),
+        hygieneState := .openWithTipThawed },
+      { stepId := 2, op := .measure, reads := [1, 2], writes := [1, 2],
+        durationS := fdag_qty% crisp(10),
+        hygieneState := .openPassiveThawed }
+    ] }
+
+#guard checkFuzzyDagWellFormed sampleFuzzySafeDag == true
+#guard checkFuzzyModalSensors sampleFuzzySafeDag.nodes sampleFuzzySafeDag.availableSensors == true
+#guard checkFuzzyNodeHygiene ({ stepId := 0, op := .transfer, hygieneState := .openWithTipThawed }) == true
+#guard checkFuzzyDAGHygiene sampleFuzzySafeDag.nodes == true
+#guard checkFuzzyHazardConfluence sampleFuzzySafeDag.nodes sampleFuzzySafeDag.edges sampleFuzzySafeDag.sharedSourceWells == true
+#guard checkFuzzyWellBoundsAtAlpha 0 sampleFuzzySafeDag.nodes sampleFuzzySafeDag.edges ({ wellId := 0, initVolNl := 500000, deadVolNl := 20000, capVolNl := 1000000 }) == true
+#guard checkFuzzyDAGVolumeAtAlpha 0 sampleFuzzySafeDag.nodes sampleFuzzySafeDag.edges sampleFuzzySafeDag.wells == true
+#guard checkFuzzyEdgeTemporalAtAlpha 0 sampleFuzzySafeDag.durOf sampleFuzzySafeDag.startOf ({ src := 0, dst := 2, minLagS := fdag_qty% ~immediately, maxLagSOpt := some (fdag_qty% crisp(40)) }) == true
+#guard checkFuzzyTemporalScheduleAtAlpha 0 sampleFuzzySafeDag.edges sampleFuzzySafeDag.durOf sampleFuzzySafeDag.startOf == true
+#guard (checkFuzzyDAGAtAlpha 0 sampleFuzzySafeDag).isNone == true
+#guard (match verifyFuzzyProtocolDAG sampleFuzzySafeDag with
+        | .necessarilySafe slack => slack == 158
+        | _ => false) == true
+-- Missing camera sensor triggers epistemicSensorRequired
+#guard (match verifyFuzzyProtocolDAG { sampleFuzzySafeDag with availableSensors := [] } with
+        | .epistemicSensorRequired sid stepId => sid == "gel_tray_camera_rgb" && stepId == 2
+        | _ => false)
+-- Parallel shared-reservoir tail underflow triggers coreSafeNeedsNarrowing and auto-narrows cleanly
+#guard (match verifyFuzzyProtocolDAG sampleFuzzyCoreSafeParallelDag with
+        | .coreSafeNeedsNarrowing rule narrowed =>
+            rule == "fuzzy_dag_volume_bounds_or_parallel_underflow" &&
+            (checkFuzzyDAGAtAlpha 0 narrowed).isNone
+        | _ => false)
+-- Even core underflows reservoir (only 80 uL initial, two 45 uL parallel drains) -> necessarilyUnsafe
+#guard (match verifyFuzzyProtocolDAG { sampleFuzzyCoreSafeParallelDag with
+          wells := [
+            { wellId := 0, initVolNl := 80000, deadVolNl := 20000, capVolNl := 1000000 },
+            { wellId := 1, initVolNl := 0,     deadVolNl := 0,     capVolNl := 300000 },
+            { wellId := 2, initVolNl := 0,     deadVolNl := 0,     capVolNl := 300000 }
+          ] } with
+        | .necessarilyUnsafe v => v.rule == "fuzzy_dag_volume_bounds_or_parallel_underflow"
+        | _ => false)
+
+theorem nonvacuous_fuzzy_dag_four_regimes_witness :
+    ∃ (dSafe dCore dSens dUnsafe : FuzzyProtocolDAG),
+      (∃ s, verifyFuzzyProtocolDAG dSafe = .necessarilySafe s) ∧
+      (∃ r nd, verifyFuzzyProtocolDAG dCore = .coreSafeNeedsNarrowing r nd) ∧
+      (∃ sid st, verifyFuzzyProtocolDAG dSens = .epistemicSensorRequired sid st) ∧
+      (∃ v, verifyFuzzyProtocolDAG dUnsafe = .necessarilyUnsafe v) :=
+  ⟨sampleFuzzySafeDag,
+   sampleFuzzyCoreSafeParallelDag,
+   { sampleFuzzySafeDag with availableSensors := [] },
+   { sampleFuzzyCoreSafeParallelDag with
+     wells := [ { wellId := 0, initVolNl := 80000, deadVolNl := 20000, capVolNl := 1000000 },
+                { wellId := 1, initVolNl := 0, deadVolNl := 0, capVolNl := 300000 },
+                { wellId := 2, initVolNl := 0, deadVolNl := 0, capVolNl := 300000 } ] },
+   ⟨158, by decide⟩,
+   ⟨"fuzzy_dag_volume_bounds_or_parallel_underflow", narrowFuzzyProtocolDAGToCore sampleFuzzyCoreSafeParallelDag, by decide⟩,
+   ⟨"gel_tray_camera_rgb", 2, by decide⟩,
+   ⟨{ rule := "fuzzy_dag_volume_bounds_or_parallel_underflow",
+      detail := "fuzzy α-cut well volume underflows deadVolNl, overflows capVolNl, or exhausts parallel shared reservoir" }, by decide⟩⟩
+
 end LabVerifyLean
