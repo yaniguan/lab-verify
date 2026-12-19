@@ -48,7 +48,7 @@ from lab_verify.mcp_gate import (  # noqa: E402
     mint_mcp_envelope,
     verify_supervisor_cosignature,
 )
-from lab_verify.sql_gate import SCHEMA, build_db, open_readonly_db, verify_sql  # noqa: E402
+from lab_verify.sql_gate import SCHEMA, build_counterexample_dbs, build_db, open_readonly_db, verify_sql  # noqa: E402
 from lab_verify.verdict import VerifyVerdict  # noqa: E402
 
 
@@ -98,12 +98,14 @@ def _evaluate_readonly_sql(
         con = build_db()
         db_schema = SCHEMA
 
+    ce_cons = build_counterexample_dbs() if effective_db is None else []
     try:
         return verify_sql(
             con,
             sql_query,
             gold_sql=gold_sql if isinstance(gold_sql, str) else None,
             schema=db_schema,
+            counterexample_cons=ce_cons or None,
             allow_cross_join=bool(out.get("allow_cross_join", False)),
             allow_recursive_cte=bool(out.get("allow_recursive_cte", True)),
             max_vm_steps=max_vm_steps,
@@ -113,6 +115,8 @@ def _evaluate_readonly_sql(
         )
     finally:
         con.close()
+        for ce in ce_cons:
+            ce.close()
 
 
 def _extract_explicit_max_transfer_ul(out: Mapping[str, Any]) -> float | None:
