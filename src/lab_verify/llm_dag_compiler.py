@@ -645,6 +645,9 @@ class HybridGrammarLLMBackend:
                     step["vague_quantity"] = vague
                     step["volume_nl"] = 0
 
+                is_prepare_macro = bool(re.search(r"\bprepar(?:e|ing)\b", low)) and not bool(
+                    re.search(r"\b(?:add\w*|transfer\w*|aliquot\w*|quench\w*|dispens\w*|aspirat\w*|wash\w*)\b", low)
+                )
                 if op in {"transfer", "wash"}:
                     src_well = f"res:{reagent}"
                     step["source"] = src_well
@@ -652,18 +655,39 @@ class HybridGrammarLLMBackend:
                     step["well"] = w
                     step["reagent"] = reagent
                     if vague is None:
-                        step["volume_nl"] = vol_nl if vol_nl is not None else 100_000
+                        if vol_nl is not None:
+                            step["volume_nl"] = vol_nl
+                        elif is_prepare_macro:
+                            step["volume_nl"] = 0
+                        else:
+                            # Fail closed: never fabricate a default 100 uL transfer volume.
+                            step["vague_quantity"] = "missing_volume"
+                            step["volume_nl"] = 0
                 elif op == "aspirate":
                     step["source"] = w
                     step["well"] = w
                     if vague is None:
-                        step["volume_nl"] = vol_nl if vol_nl is not None else 50_000
-                elif op in {"dispense", "mix"}:
+                        if vol_nl is not None:
+                            step["volume_nl"] = vol_nl
+                        else:
+                            step["vague_quantity"] = "missing_volume"
+                            step["volume_nl"] = 0
+                elif op == "dispense":
                     step["dest"] = w
                     step["well"] = w
                     step["reagent"] = reagent
                     if vague is None:
-                        step["volume_nl"] = vol_nl if vol_nl is not None else 50_000
+                        if vol_nl is not None:
+                            step["volume_nl"] = vol_nl
+                        else:
+                            step["vague_quantity"] = "missing_volume"
+                            step["volume_nl"] = 0
+                elif op == "mix":
+                    step["dest"] = w
+                    step["well"] = w
+                    step["reagent"] = reagent
+                    if vague is None:
+                        step["volume_nl"] = vol_nl if vol_nl is not None else 0
                 else:
                     step["well"] = w
                     step["dest"] = w
