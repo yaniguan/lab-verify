@@ -36,6 +36,7 @@ from lab_verify import (  # noqa: E402
     verify_mcp_envelope,
 )
 from lab_verify.cli import main as cli_main  # noqa: E402
+from conftest import STEPBOT_ROOT, load_sibling_stepbot  # noqa: E402
 from lab_verify.mcp_gate import (  # noqa: E402
     _pure_ed25519_pubkey,
     _pure_ed25519_sign,
@@ -290,17 +291,15 @@ def test_lean_kernel_check_fails_closed_when_binary_absent(tmp_path: Path) -> No
     assert v_stale.layer == "mcp_epoch_freshness"
 
 
-def test_cross_repo_wire_compatibility_with_stepbot_if_present() -> None:
-    stepbot_src = REPO_ROOT.parent / "stepbot" / "src"
-    if not stepbot_src.is_dir():
-        pytest.skip("Sibling stepbot repository not present in isolated CI environment")
-    if str(stepbot_src) not in sys.path:
-        sys.path.insert(0, str(stepbot_src))
-
-    from stepbot import StepbotMcpExecutor, compile_file  # type: ignore[import-not-found]
+def test_cross_repo_wire_compatibility_with_stepbot_if_present(sibling_stepbot) -> None:
+    if sibling_stepbot is None:
+        _, reason = load_sibling_stepbot()
+        pytest.skip(f"{reason} (set REQUIRE_STEPBOT=1 to fail instead)")
+    StepbotMcpExecutor = sibling_stepbot.StepbotMcpExecutor
+    compile_file = sibling_stepbot.compile_file
 
     shared_secret = "lab-verify-to-stepbot-e2e-key"
-    compiled_py = compile_file(REPO_ROOT.parent / "stepbot" / "examples" / "dilution_series.yaml")
+    compiled_py = compile_file(STEPBOT_ROOT / "examples" / "dilution_series.yaml")
     minted = mint_mcp_envelope(compiled_py, secret_key=shared_secret, token_epoch=1, nonce="lv-to-sb-1")
 
     executor = StepbotMcpExecutor(secret_key=shared_secret, current_deck_epoch=1, use_mock=True)
@@ -1103,3 +1102,36 @@ def test_pure_english_across_mcp_gate_files() -> None:
     for path in paths:
         text = path.read_text(encoding="utf-8")
         assert CJK_RE.search(text) is None, f"Unexpected CJK character in {path}"
+
+
+def test_sibling_stepbot_loader_skips_on_missing_checkout_or_dependency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #47: an absent sibling or one with uninstalled deps yields a skip reason, not an ImportError."""
+    module, reason = load_sibling_stepbot(tmp_path / "no_such_stepbot")
+    assert module is None
+    assert "not found" in reason
+
+    fake_root = tmp_path / "stepbot"
+    pkg = fake_root / "src" / "stepbot"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("import lab_verify_missing_dependency_for_test\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    saved = {k: v for k, v in sys.modules.items() if k == "stepbot" or k.startswith("stepbot.")}
+    for k in saved:
+        monkeypatch.delitem(sys.modules, k)
+
+    module, reason = load_sibling_stepbot(fake_root)
+    assert module is None
+    assert "not importable" in reason
+    assert "lab_verify_missing_dependency_for_test" in reason
+    assert "stepbot" not in sys.modules
+
+
+def test_require_stepbot_env_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    from conftest import stepbot_required
+
+    monkeypatch.delenv("REQUIRE_STEPBOT", raising=False)
+    assert stepbot_required() is False
+    monkeypatch.setenv("REQUIRE_STEPBOT", "1")
+    assert stepbot_required() is True

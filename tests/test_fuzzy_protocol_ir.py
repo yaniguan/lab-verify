@@ -13,6 +13,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = REPO_ROOT / "src"
+LAB_VERIFY_LEAN_OLEAN = REPO_ROOT / "lean" / ".lake" / "build" / "lib" / "lean" / "LabVerifyLean.olean"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
@@ -413,6 +414,15 @@ def test_live_lean_436_dsl_roundtrip_axioms_and_100_vector_differential_parity()
         VERDICT_EPISTEMIC_SENSOR_REQUIRED,
         VERDICT_NECESSARILY_UNSAFE,
     }
+
+    # Steps 2-3 `import LabVerifyLean`; an unbuilt `lean/` checkout is a skip, not a failure.
+    if not LAB_VERIFY_LEAN_OLEAN.is_file():
+        if require_live:
+            pytest.fail(f"REQUIRE_LIVE_LEAN=1 set, but {LAB_VERIFY_LEAN_OLEAN} is missing; run `lake build`")
+        pytest.skip(
+            f"{LAB_VERIFY_LEAN_OLEAN.relative_to(REPO_ROOT)} not built; run `cd lean && lake build` "
+            "for the DSL compilation and parity steps"
+        )
 
     for status in sorted(seen_statuses):
         rep_dag = next(d for d, v in zip(vectors, py_verdicts) if v.status == status)

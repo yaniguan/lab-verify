@@ -29,6 +29,34 @@ jobs:
       - name: Ensure repository working tree remains clean
         run: test -z "$(git status --porcelain)"
 
+  stepbot-wire:
+    name: stepbot-lean-mcp-v1-wire-contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: lab-verify
+      - name: Check out sibling stepbot next to lab-verify
+        uses: actions/checkout@v4
+        with:
+          repository: yaniguan/stepbot
+          path: stepbot
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install lab-verify and stepbot requirements
+        run: |
+          pip install -r lab-verify/requirements.txt -e "./lab-verify[dev]"
+          pip install -e ./stepbot
+      - name: Run cross-repo lean-mcp/v1 wire tests (stepbot required, no skips)
+        working-directory: lab-verify
+        env:
+          REQUIRE_STEPBOT: "1"
+        run: |
+          pytest -p no:cacheprovider -v -rs \
+            "tests/test_mcp_runtime_gate.py::test_cross_repo_wire_compatibility_with_stepbot_if_present" \
+            "tests/test_autolab_wire.py::test_issue_28_overnight_frontier_deferral_and_daytime_cosign_release"
+
   lean:
     name: lean-4.36.0-kernel-and-axioms
     runs-on: ubuntu-latest

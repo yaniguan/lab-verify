@@ -81,3 +81,49 @@ asymmetric verifier noise, and `reward_noise_block` / `attach_reward_noise` prod
 `lab-verify/reward-noise/v1` block for an `autolab-wire/v1` verdict. No audit result is committed yet:
 `results/ehrsql_2024_model_audit.json` should only be written after real model outputs have been labeled
 by people.
+
+## 3. Query-aware distinguishing subsets (issue #46)
+
+`src/lab_verify/query_aware_db.py` + `scripts/run_ehrsql_query_aware_db.py`
+
+The random subsets in section 1 sample `patients` uniformly, so a gold query pinned to one patient
+rarely finds that patient in a 5% subset. The query-aware subsets read the gold query's literal key
+predicates with sqlglot (`subject_id = N`, `hadm_id = N`, `itemid IN (...)`, `label = '...'`) and keep
+the rows reachable from those anchors in every subset, next to the random share. The NULL / tie / date
+perturbations are re-applied to the anchored rows, and two query-driven perturbations are added: a
+`boundary` perturbation that sets `col` to the literal of each `col OP literal` comparison, and a
+`case` perturbation that writes a case variant of a string literal. One of the 5 gate slots keeps the
+plain random subset, because an absent pinned patient is itself a witness for some mutants. The oracle
+pool is rebuilt the same way with disjoint seeds (2000-2019), so it is no longer blind to
+patient-pinned mutants.
+
+Measured with `python scripts/run_ehrsql_query_aware_db.py` (`results/ehrsql_2024_query_aware_db.json`,
+`3503` mutants). False accepts on non-equivalent mutated gold:
+
+| Gate | Random oracle (#40) | Query-aware oracle | Union oracle |
+|---|---|---|---|
+| (a) single full MIMIC-IV Demo DB | `195 / 1080` (`0.1806`) | `969 / 1854` (`0.5227`) | `979 / 1864` (`0.5252`) |
+| (b) full DB + 5 random subsets (#40) | `83 / 1080` (`0.0769`) | `849 / 1854` (`0.4579`) | `859 / 1864` (`0.4608`) |
+| (c) full DB + 5 query-aware subsets | `44 / 1080` (`0.0407`) | `343 / 1854` (`0.185`) | `352 / 1864` (`0.1888`) |
+
+- The query-aware oracle moves `784` mutants from "equivalent or undetermined" under the random oracle
+  to non-equivalent, which confirms that the random oracle under-counted non-equivalent mutants. The
+  largest groups are `eq_literal_to_like` (`299`), `drop_where_conjunct` (`234`) and `drop_null_guard`
+  (`126`).
+- Under the random oracle, query-aware subsets cut the `83` residual false accepts to `44` (reduction
+  `39`), so the kill criterion (reduction below `10`) does not apply.
+- Under the query-aware oracle, the false-accept rate falls from `0.4579` with random subsets to
+  `0.185` with query-aware subsets, which is less than half.
+- `drop_null_guard` false accepts fall from `19/33` to `10/33` under the random oracle.
+- Per operator under the random oracle, random subsets vs query-aware subsets: `drop_where_conjunct`
+  `40/326` vs `16/326`, `gte_to_gt` `11/104` vs `8/104`, `invert_order_direction` `7/272` vs `2/272`.
+- `eq_literal_to_like` has `0` non-equivalent mutants under the random oracle but `299` under the
+  query-aware oracle; the query-aware subsets still accept `116/299` of them.
+- Gold-vs-gold stays `931/931` for the single DB, the random subsets and the query-aware subsets.
+- Runtime: gold-vs-gold verification takes `19.221 s` on the single DB and `19.245 s` with the
+  query-aware subsets (ratio `1.001`); building the per-query subsets adds `27.315 s`, for a ratio of
+  `2.422` including the build, under the 3x budget.
+- Issue criteria: `success = true`, `kill = false`.
+
+Remaining limits: `343/1854` non-equivalent mutants are still accepted under the query-aware oracle,
+and the subsets are built per gold query, so they assume the gold query is available at gate time.
