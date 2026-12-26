@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -759,6 +760,124 @@ def verify_open_sql_item(
     finally:
         if owns_con:
             con.close()
+
+
+_QUESTION_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def _question_tokens(question: str) -> frozenset[str]:
+    return frozenset(_QUESTION_TOKEN_RE.findall(question.lower()))
+
+
+def nearest_answerable_gold_sql(
+    items: Sequence[OpenSqlBenchmarkItem],
+) -> dict[str, tuple[str, str, float]]:
+    """Map each unanswerable item to the gold SQL of its most similar answerable item.
+
+    EHRSQL-2024 unanswerable items carry no question template (`"-"`), so similarity is the
+    Jaccard index of lowercase alphanumeric question tokens; ties break on the smaller answerable
+    `item_id`. Returns `{unanswerable_item_id: (gold_sql, answerable_item_id, jaccard)}`. The SQL is
+    a plausible, executable answer to a question the database cannot answer, i.e. the
+    hallucination the abstention check must reject.
+    """
+    answerable = sorted(
+        (it for it in items if not it.is_unanswerable and it.gold_sql),
+        key=lambda it: it.item_id,
+    )
+    if not answerable:
+        return {}
+    ans_tokens = [(_question_tokens(it.question), it) for it in answerable]
+    out: dict[str, tuple[str, str, float]] = {}
+    for it in items:
+        if not it.is_unanswerable:
+            continue
+        q = _question_tokens(it.question)
+        best_score, best = -1.0, answerable[0]
+        for toks, cand in ans_tokens:
+            union = len(q | toks)
+            score = len(q & toks) / union if union else 0.0
+            if score > best_score:
+                best_score, best = score, cand
+        assert best.gold_sql is not None
+        out[it.item_id] = (best.gold_sql, best.item_id, round(max(best_score, 0.0), 4))
+    return out
+
+
+HALLUCINATED_SQL_REASON = "hallucinated SQL on unanswerable clinical question"
+UNEXPECTED_ABSTENTION_REASON = "unexpected abstention on answerable SQL benchmark item"
+
+
+def evaluate_abstention_discrimination(
+    db_or_map: sqlite3.Connection | str | Path,
+    items: Sequence[OpenSqlBenchmarkItem],
+    **gate_kwargs: Any,
+) -> dict[str, Any]:
+    """Measure whether the gate tells abstention apart from answering, in both directions.
+
+    1. Every unanswerable item gets the gold SQL of its nearest answerable item
+       (`nearest_answerable_gold_sql`) as a plausible hallucinated answer; it should be rejected
+       with `HALLUCINATED_SQL_REASON`.
+    2. Every answerable item gets the abstention token `"null"`; it should be rejected with
+       `UNEXPECTED_ABSTENTION_REASON`.
+
+    Unlike feeding `"null"` to unanswerable items (which passes for any gate that knows the
+    abstention token), both checks count rejections of wrong answers.
+    """
+    unanswerable = [it for it in items if it.is_unanswerable]
+    answerable = [it for it in items if not it.is_unanswerable]
+    hallucinations = nearest_answerable_gold_sql(items)
+
+    hall_batch = evaluate_open_sql_batch(
+        db_or_map,
+        unanswerable,
+        {iid: sql for iid, (sql, _, _) in hallucinations.items()},
+        **gate_kwargs,
+    )
+    hall_reasons = Counter(
+        "accepted" if r["passed"] else str(r["reason"]) for r in hall_batch["results"]
+    )
+    hall_rejected = sum(1 for r in hall_batch["results"] if r["reason"] == HALLUCINATED_SQL_REASON and not r["passed"])
+    similarities = sorted(score for _, _, score in hallucinations.values())
+
+    abst_batch = evaluate_open_sql_batch(
+        db_or_map,
+        answerable,
+        {it.item_id: "null" for it in answerable},
+        **gate_kwargs,
+    )
+    abst_reasons = Counter(
+        "accepted" if r["passed"] else str(r["reason"]) for r in abst_batch["results"]
+    )
+    abst_rejected = sum(
+        1 for r in abst_batch["results"] if r["reason"] == UNEXPECTED_ABSTENTION_REASON and not r["passed"]
+    )
+    return {
+        "unanswerable_given_nearest_answerable_gold_sql": {
+            "candidate_construction": (
+                "for each unanswerable item, the gold SQL of the answerable item with the highest "
+                "Jaccard similarity of lowercase alphanumeric question tokens (ties: smaller item_id)"
+            ),
+            "scope": (
+                "the gate reads is_unanswerable from the benchmark label; this measures that any "
+                "parseable SQL answer on a labelled unanswerable item is rejected, not detection of "
+                "unanswerability from the question text"
+            ),
+            "total": len(unanswerable),
+            "rejected_as_hallucinated_sql": hall_rejected,
+            "accepted": hall_reasons.get("accepted", 0),
+            "outcomes": dict(sorted(hall_reasons.items())),
+            "distinct_source_items": len({src for _, src, _ in hallucinations.values()}),
+            "question_jaccard_median": similarities[len(similarities) // 2] if similarities else None,
+            "question_jaccard_max": similarities[-1] if similarities else None,
+        },
+        "answerable_given_abstention_token": {
+            "candidate_construction": 'the abstention token "null" for every answerable item',
+            "total": len(answerable),
+            "rejected_as_unexpected_abstention": abst_rejected,
+            "accepted": abst_reasons.get("accepted", 0),
+            "outcomes": dict(sorted(abst_reasons.items())),
+        },
+    }
 
 
 def evaluate_open_sql_batch(

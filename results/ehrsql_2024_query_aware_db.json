@@ -1,0 +1,998 @@
+{
+  "benchmark": "ehrsql_2024_query_aware_db",
+  "issue": 46,
+  "command": "python scripts/run_ehrsql_query_aware_db.py",
+  "inputs": {
+    "database": "MIMIC-IV Clinical Database Demo v2.2 (built by scripts/run_ehrsql_real.py)",
+    "database_total_rows": 317875,
+    "valid_annotated_sha256": "9d6bd4d6cadb50975c1aabf0d1dfb9c183ed391dcf086d7c9958dec95ac46ccb",
+    "answerable_items": 931
+  },
+  "execution_limits": {
+    "max_vm_steps": 50000000,
+    "timeout_s": 10.0,
+    "max_rows": 100000
+  },
+  "random_gate_subsets": {
+    "fraction": 0.05,
+    "specs": [
+      {
+        "seed": 0,
+        "perturbations": []
+      },
+      {
+        "seed": 1,
+        "perturbations": [
+          "null"
+        ]
+      },
+      {
+        "seed": 2,
+        "perturbations": [
+          "tie"
+        ]
+      },
+      {
+        "seed": 3,
+        "perturbations": [
+          "date"
+        ]
+      },
+      {
+        "seed": 4,
+        "perturbations": [
+          "null",
+          "tie",
+          "date"
+        ]
+      }
+    ],
+    "build_seconds": 1.033
+  },
+  "query_aware_gate_subsets": {
+    "fraction": 0.05,
+    "anchor_table": "patients",
+    "max_pinned_anchors": 3,
+    "max_sampled_anchors": 2,
+    "specs": [
+      {
+        "seed": 0,
+        "perturbations": [
+          "unanchored"
+        ]
+      },
+      {
+        "seed": 1,
+        "perturbations": [
+          "null"
+        ]
+      },
+      {
+        "seed": 2,
+        "perturbations": [
+          "tie",
+          "case"
+        ]
+      },
+      {
+        "seed": 3,
+        "perturbations": [
+          "date",
+          "boundary"
+        ]
+      },
+      {
+        "seed": 4,
+        "perturbations": [
+          "null",
+          "tie",
+          "date",
+          "boundary",
+          "case"
+        ]
+      }
+    ],
+    "base_build_seconds": 0.823
+  },
+  "oracles": {
+    "random_oracle": {
+      "description": "full DB + random subsets (issue #40 oracle)",
+      "seeds": [
+        1000,
+        1001,
+        1002,
+        1003,
+        1004,
+        1005,
+        1006,
+        1007,
+        1008,
+        1009,
+        1010,
+        1011,
+        1012,
+        1013,
+        1014,
+        1015,
+        1016,
+        1017,
+        1018,
+        1019
+      ]
+    },
+    "query_aware_oracle": {
+      "description": "full DB + query-aware subsets built per gold query",
+      "seeds": [
+        2000,
+        2001,
+        2002,
+        2003,
+        2004,
+        2005,
+        2006,
+        2007,
+        2008,
+        2009,
+        2010,
+        2011,
+        2012,
+        2013,
+        2014,
+        2015,
+        2016,
+        2017,
+        2018,
+        2019
+      ]
+    },
+    "union_oracle": {
+      "description": "non-equivalent under either oracle"
+    }
+  },
+  "gold_vs_gold": {
+    "answerable_total": 931,
+    "single_db_passed": 931,
+    "db_plus_random_subsets_passed": 931,
+    "db_plus_query_aware_subsets_passed": 931,
+    "single_db_verify_runtime_seconds": 19.221,
+    "db_plus_random_subsets_verify_runtime_seconds": 16.372,
+    "db_plus_query_aware_subsets_verify_runtime_seconds": 19.245,
+    "query_aware_subset_build_seconds": 27.315
+  },
+  "anchoring": {
+    "items_with_pinned_anchors": 762,
+    "items_with_only_sampled_anchors": 58,
+    "items_without_literal_anchors": 111
+  },
+  "mutants": {
+    "generated": 3503,
+    "dropped": {
+      "not_applicable": 14186,
+      "unchanged": 0,
+      "parse_error": 0
+    },
+    "non_equivalent": {
+      "random_oracle": 1080,
+      "query_aware_oracle": 1854,
+      "union_oracle": 1864
+    },
+    "equivalent_or_undetermined": {
+      "random_oracle": 2423,
+      "query_aware_oracle": 1649,
+      "union_oracle": 1639
+    },
+    "moved_from_undetermined_to_non_equivalent": {
+      "to_non_equivalent_by_query_aware_oracle": 784,
+      "by_operator": {
+        "count_distinct_to_count": 5,
+        "left_to_inner_join": 0,
+        "count_col_to_count_star": 0,
+        "avg_to_sum_div_count_star": 8,
+        "avg_coalesce_zero": 12,
+        "gte_to_gt": 11,
+        "lte_to_lt": 3,
+        "gt_to_gte": 4,
+        "lt_to_lte": 45,
+        "eq_literal_to_like": 299,
+        "drop_order_tiebreaker": 3,
+        "invert_order_direction": 17,
+        "drop_null_guard": 126,
+        "drop_distinct": 13,
+        "max_to_sum": 1,
+        "min_to_sum": 0,
+        "left_join_filter_to_where": 0,
+        "null_as_match": 3,
+        "drop_where_conjunct": 234
+      }
+    },
+    "query_aware_oracle_build_seconds": 106.615
+  },
+  "false_accept": {
+    "random_oracle": {
+      "single_db": {
+        "false_accepts": 195,
+        "non_equivalent_mutants": 1080,
+        "false_accept_rate": 0.1806
+      },
+      "db_plus_random_subsets": {
+        "false_accepts": 83,
+        "non_equivalent_mutants": 1080,
+        "false_accept_rate": 0.0769
+      },
+      "db_plus_query_aware_subsets": {
+        "false_accepts": 44,
+        "non_equivalent_mutants": 1080,
+        "false_accept_rate": 0.0407
+      }
+    },
+    "query_aware_oracle": {
+      "single_db": {
+        "false_accepts": 969,
+        "non_equivalent_mutants": 1854,
+        "false_accept_rate": 0.5227
+      },
+      "db_plus_random_subsets": {
+        "false_accepts": 849,
+        "non_equivalent_mutants": 1854,
+        "false_accept_rate": 0.4579
+      },
+      "db_plus_query_aware_subsets": {
+        "false_accepts": 343,
+        "non_equivalent_mutants": 1854,
+        "false_accept_rate": 0.185
+      }
+    },
+    "union_oracle": {
+      "single_db": {
+        "false_accepts": 979,
+        "non_equivalent_mutants": 1864,
+        "false_accept_rate": 0.5252
+      },
+      "db_plus_random_subsets": {
+        "false_accepts": 859,
+        "non_equivalent_mutants": 1864,
+        "false_accept_rate": 0.4608
+      },
+      "db_plus_query_aware_subsets": {
+        "false_accepts": 352,
+        "non_equivalent_mutants": 1864,
+        "false_accept_rate": 0.1888
+      }
+    }
+  },
+  "false_accept_by_operator": {
+    "count_distinct_to_count": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 23,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 23,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 23,
+          "false_accept_rate": 0.0
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 5,
+          "non_equivalent_mutants": 28,
+          "false_accept_rate": 0.1786
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 5,
+          "non_equivalent_mutants": 28,
+          "false_accept_rate": 0.1786
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 5,
+          "non_equivalent_mutants": 28,
+          "false_accept_rate": 0.1786
+        }
+      }
+    },
+    "left_to_inner_join": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        }
+      }
+    },
+    "count_col_to_count_star": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        }
+      }
+    },
+    "avg_to_sum_div_count_star": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 2,
+          "non_equivalent_mutants": 2,
+          "false_accept_rate": 1.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 2,
+          "false_accept_rate": 0.5
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 2,
+          "false_accept_rate": 0.5
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 10,
+          "non_equivalent_mutants": 10,
+          "false_accept_rate": 1.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 9,
+          "non_equivalent_mutants": 10,
+          "false_accept_rate": 0.9
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 5,
+          "non_equivalent_mutants": 10,
+          "false_accept_rate": 0.5
+        }
+      }
+    },
+    "avg_coalesce_zero": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 3,
+          "non_equivalent_mutants": 3,
+          "false_accept_rate": 1.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 2,
+          "non_equivalent_mutants": 3,
+          "false_accept_rate": 0.6667
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 2,
+          "non_equivalent_mutants": 3,
+          "false_accept_rate": 0.6667
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 15,
+          "non_equivalent_mutants": 15,
+          "false_accept_rate": 1.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 13,
+          "non_equivalent_mutants": 15,
+          "false_accept_rate": 0.8667
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 7,
+          "non_equivalent_mutants": 15,
+          "false_accept_rate": 0.4667
+        }
+      }
+    },
+    "gte_to_gt": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 18,
+          "non_equivalent_mutants": 104,
+          "false_accept_rate": 0.1731
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 11,
+          "non_equivalent_mutants": 104,
+          "false_accept_rate": 0.1058
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 8,
+          "non_equivalent_mutants": 104,
+          "false_accept_rate": 0.0769
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 27,
+          "non_equivalent_mutants": 113,
+          "false_accept_rate": 0.2389
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 19,
+          "non_equivalent_mutants": 113,
+          "false_accept_rate": 0.1681
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 15,
+          "non_equivalent_mutants": 113,
+          "false_accept_rate": 0.1327
+        }
+      }
+    },
+    "lte_to_lt": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 108,
+          "false_accept_rate": 0.0093
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 108,
+          "false_accept_rate": 0.0093
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 108,
+          "false_accept_rate": 0.0
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 4,
+          "non_equivalent_mutants": 111,
+          "false_accept_rate": 0.036
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 3,
+          "non_equivalent_mutants": 111,
+          "false_accept_rate": 0.027
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 111,
+          "false_accept_rate": 0.009
+        }
+      }
+    },
+    "gt_to_gte": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 86,
+          "non_equivalent_mutants": 105,
+          "false_accept_rate": 0.819
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 105,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 3,
+          "non_equivalent_mutants": 105,
+          "false_accept_rate": 0.0286
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 90,
+          "non_equivalent_mutants": 109,
+          "false_accept_rate": 0.8257
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 3,
+          "non_equivalent_mutants": 109,
+          "false_accept_rate": 0.0275
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 5,
+          "non_equivalent_mutants": 109,
+          "false_accept_rate": 0.0459
+        }
+      }
+    },
+    "lt_to_lte": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 24,
+          "false_accept_rate": 0.0417
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 24,
+          "false_accept_rate": 0.0417
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 24,
+          "false_accept_rate": 0.0417
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 46,
+          "non_equivalent_mutants": 69,
+          "false_accept_rate": 0.6667
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 46,
+          "non_equivalent_mutants": 69,
+          "false_accept_rate": 0.6667
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 36,
+          "non_equivalent_mutants": 69,
+          "false_accept_rate": 0.5217
+        }
+      }
+    },
+    "eq_literal_to_like": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 299,
+          "non_equivalent_mutants": 299,
+          "false_accept_rate": 1.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 299,
+          "non_equivalent_mutants": 299,
+          "false_accept_rate": 1.0
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 116,
+          "non_equivalent_mutants": 299,
+          "false_accept_rate": 0.388
+        }
+      }
+    },
+    "drop_order_tiebreaker": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 2,
+          "false_accept_rate": 0.5
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 2,
+          "false_accept_rate": 0.5
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 2,
+          "false_accept_rate": 0.5
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 4,
+          "non_equivalent_mutants": 5,
+          "false_accept_rate": 0.8
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 4,
+          "non_equivalent_mutants": 5,
+          "false_accept_rate": 0.8
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 5,
+          "false_accept_rate": 0.2
+        }
+      }
+    },
+    "invert_order_direction": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 8,
+          "non_equivalent_mutants": 272,
+          "false_accept_rate": 0.0294
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 7,
+          "non_equivalent_mutants": 272,
+          "false_accept_rate": 0.0257
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 2,
+          "non_equivalent_mutants": 272,
+          "false_accept_rate": 0.0074
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 25,
+          "non_equivalent_mutants": 289,
+          "false_accept_rate": 0.0865
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 23,
+          "non_equivalent_mutants": 289,
+          "false_accept_rate": 0.0796
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 9,
+          "non_equivalent_mutants": 289,
+          "false_accept_rate": 0.0311
+        }
+      }
+    },
+    "drop_null_guard": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 19,
+          "non_equivalent_mutants": 33,
+          "false_accept_rate": 0.5758
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 19,
+          "non_equivalent_mutants": 33,
+          "false_accept_rate": 0.5758
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 10,
+          "non_equivalent_mutants": 33,
+          "false_accept_rate": 0.303
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 139,
+          "non_equivalent_mutants": 153,
+          "false_accept_rate": 0.9085
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 139,
+          "non_equivalent_mutants": 153,
+          "false_accept_rate": 0.9085
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 36,
+          "non_equivalent_mutants": 153,
+          "false_accept_rate": 0.2353
+        }
+      }
+    },
+    "drop_distinct": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 28,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 28,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 28,
+          "false_accept_rate": 0.0
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 13,
+          "non_equivalent_mutants": 41,
+          "false_accept_rate": 0.3171
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 13,
+          "non_equivalent_mutants": 41,
+          "false_accept_rate": 0.3171
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 5,
+          "non_equivalent_mutants": 41,
+          "false_accept_rate": 0.122
+        }
+      }
+    },
+    "max_to_sum": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 24,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 24,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 24,
+          "false_accept_rate": 0.0
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 25,
+          "false_accept_rate": 0.04
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 25,
+          "false_accept_rate": 0.04
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 25,
+          "false_accept_rate": 0.04
+        }
+      }
+    },
+    "min_to_sum": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 26,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 26,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 26,
+          "false_accept_rate": 0.0
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 26,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 26,
+          "false_accept_rate": 0.0
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 26,
+          "false_accept_rate": 0.0
+        }
+      }
+    },
+    "left_join_filter_to_where": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        }
+      }
+    },
+    "null_as_match": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 0,
+          "non_equivalent_mutants": 0,
+          "false_accept_rate": null
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 3,
+          "non_equivalent_mutants": 3,
+          "false_accept_rate": 1.0
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 3,
+          "false_accept_rate": 0.3333
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 1,
+          "non_equivalent_mutants": 3,
+          "false_accept_rate": 0.3333
+        }
+      }
+    },
+    "drop_where_conjunct": {
+      "random_oracle": {
+        "single_db": {
+          "false_accepts": 56,
+          "non_equivalent_mutants": 326,
+          "false_accept_rate": 0.1718
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 40,
+          "non_equivalent_mutants": 326,
+          "false_accept_rate": 0.1227
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 16,
+          "non_equivalent_mutants": 326,
+          "false_accept_rate": 0.0491
+        }
+      },
+      "query_aware_oracle": {
+        "single_db": {
+          "false_accepts": 288,
+          "non_equivalent_mutants": 558,
+          "false_accept_rate": 0.5161
+        },
+        "db_plus_random_subsets": {
+          "false_accepts": 271,
+          "non_equivalent_mutants": 558,
+          "false_accept_rate": 0.4857
+        },
+        "db_plus_query_aware_subsets": {
+          "false_accepts": 100,
+          "non_equivalent_mutants": 558,
+          "false_accept_rate": 0.1792
+        }
+      }
+    }
+  },
+  "examples_caught_only_by_query_aware_subsets": [
+    {
+      "item_id": "0845eda9197d9666e0b3a017",
+      "operator": "invert_order_direction",
+      "mutant_sql": "SELECT (SELECT chartevents.valuenum FROM chartevents WHERE chartevents.stay_id IN (SELECT icustays.stay_id FROM icustays WHERE icustays.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10021118) AND NOT icustays.outtime IS NULL ORDER BY icustays.intime ASC LIMIT 1) AND chartevents.itemid IN (SELECT d_items.itemid FROM d_items WHERE d_items.label = 'arterial blood pressure diastolic' AND d_items.linksto = 'chartevents') AND chartevents.charttime = (SELECT DISTINCT chartevents.charttime FROM chartevents WHERE chartevents.stay_id IN (SELECT icustays.stay_id FROM icustays WHERE icustays.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10021118) AND NOT icustays.outtime IS NULL ORDER BY icustays.intime ASC LIMIT 1) AND chartevents.itemid IN (SELECT d_items.itemid FROM d_items WHERE d_items.label = 'arterial blood pressure diastolic' AND d_items.linksto = 'chartevents') ORDER BY chartevents.charttime ASC LIMIT 1)) > (SELECT chartevents.valuenum FROM chartevents WHERE chartevents.stay_id IN (SELECT icustays.stay_id FROM icustays WHERE icustays.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10021118) AND NOT icustays.outtime IS NULL ORDER BY icustays.intime ASC LIMIT 1) AND chartevents.itemid IN (SELECT d_items.itemid FROM d_items WHERE d_items.label = 'arterial blood pressure diastolic' AND d_items.linksto = 'chartevents') AND chartevents.charttime = (SELECT DISTINCT chartevents.charttime FROM chartevents WHERE chartevents.stay_id IN (SELECT icustays.stay_id FROM icustays WHERE icustays.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10021118) AND NOT icustays.outtime IS NULL ORDER BY icustays.intime ASC LIMIT 1) AND chartevents.itemid IN (SELECT d_items.itemid FROM d_items WHERE d_items.label = 'arterial blood pressure diastolic' AND d_items.linksto = 'chartevents') ORDER BY chartevents.charttime DESC LIMIT 1 OFFSET 1))",
+      "reason": "counterexample db #3 mismatch: value (0,) vs gold (1,)"
+    },
+    {
+      "item_id": "a19d8f8790ee9cc3b62ce290",
+      "operator": "drop_null_guard",
+      "mutant_sql": "SELECT 1 * (STRFTIME('%J', '2100-12-31 23:59:00') - STRFTIME('%J', inputevents.starttime)) FROM inputevents WHERE inputevents.stay_id IN (SELECT icustays.stay_id FROM icustays WHERE icustays.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10018081)) AND inputevents.itemid IN (SELECT d_items.itemid FROM d_items WHERE d_items.label = 'nepro (full)' AND d_items.linksto = 'inputevents') ORDER BY inputevents.starttime ASC LIMIT 1",
+      "reason": "counterexample db #5 mismatch: 1 rows vs 0 gold rows"
+    },
+    {
+      "item_id": "8df120a9e3e8d73de47c1a11",
+      "operator": "drop_null_guard",
+      "mutant_sql": "SELECT admissions.admission_type FROM admissions WHERE admissions.subject_id = 10011398 ORDER BY admissions.admittime DESC LIMIT 1",
+      "reason": "counterexample db #2 mismatch: 1 rows vs 0 gold rows"
+    },
+    {
+      "item_id": "8df120a9e3e8d73de47c1a11",
+      "operator": "drop_where_conjunct",
+      "mutant_sql": "SELECT admissions.admission_type FROM admissions WHERE admissions.subject_id = 10011398 ORDER BY admissions.admittime DESC LIMIT 1",
+      "reason": "counterexample db #2 mismatch: 1 rows vs 0 gold rows"
+    },
+    {
+      "item_id": "84ffe2eecf94db13c293cd18",
+      "operator": "invert_order_direction",
+      "mutant_sql": "SELECT DISTINCT d_icd_diagnoses.long_title FROM d_icd_diagnoses WHERE d_icd_diagnoses.icd_code IN (SELECT diagnoses_icd.icd_code FROM diagnoses_icd WHERE diagnoses_icd.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10006580) AND DATETIME(diagnoses_icd.charttime) >= DATETIME('2100-12-31 23:59:00', '-1 year') AND diagnoses_icd.charttime = (SELECT DISTINCT diagnoses_icd.charttime FROM diagnoses_icd WHERE diagnoses_icd.hadm_id IN (SELECT admissions.hadm_id FROM admissions WHERE admissions.subject_id = 10006580) AND DATETIME(diagnoses_icd.charttime) >= DATETIME('2100-12-31 23:59:00', '-1 year') ORDER BY diagnoses_icd.charttime ASC LIMIT 1))",
+      "reason": "counterexample db #4 mismatch: 9 rows vs 1 gold rows"
+    }
+  ],
+  "criteria": {
+    "query_aware_oracle_rate_random_subsets": 0.4579,
+    "query_aware_oracle_rate_query_aware_subsets": 0.185,
+    "query_aware_subsets_halve_false_accept_rate": true,
+    "drop_null_guard_random_subsets": "19/33",
+    "drop_null_guard_query_aware_subsets": "10/33",
+    "drop_null_guard_improved": true,
+    "gold_vs_gold_no_false_rejects": true,
+    "runtime_ratio_verify_only": 1.001,
+    "runtime_ratio_including_per_query_build": 2.422,
+    "runtime_under_3x_verify_only": true,
+    "runtime_under_3x_including_per_query_build": true,
+    "random_oracle_false_accept_reduction": 39,
+    "kill": false,
+    "success": true
+  },
+  "runtime_seconds": 626.289
+}

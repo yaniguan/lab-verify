@@ -265,3 +265,26 @@ def test_cli_json_and_strict_totalization_exit_codes(
     )
     assert rc_legacy == 1
     _ = capsys.readouterr()
+
+
+def test_print_axioms_parser_joins_wrapped_axiom_lists() -> None:
+    """Long `#print axioms` lists wrap across lines in newer Lean releases; each must still count."""
+    from lab_verify.lean_gate import _audit_print_axioms_output
+
+    output = (
+        "'M.short' depends on axioms: [propext]\n"
+        "'M.wrapped' depends on axioms: [propext,\n"
+        " Classical.choice,\n"
+        " Quot.sound]\n"
+        "'M.pure' does not depend on any axioms\n"
+        "'M.bad' depends on axioms: [propext,\n"
+        " sorryAx]\n"
+    )
+    violations, reported = _audit_print_axioms_output(output, ["M.short", "M.wrapped", "M.pure", "M.bad"])
+    assert reported == {"M.short", "M.wrapped", "M.pure", "M.bad"}
+    assert len(violations) == 1
+    assert "M.bad" in violations[0] and "sorryAx" in violations[0]
+
+    truncated, reported_trunc = _audit_print_axioms_output("'M.cut' depends on axioms: [propext,\n", ["M.cut"])
+    assert "M.cut" not in reported_trunc
+    assert any("missing `#print axioms`" in v for v in truncated)

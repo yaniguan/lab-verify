@@ -189,8 +189,26 @@ def _audit_print_axioms_output(
     sorry_warnings: list[str] = []
     reported: set[str] = set()
 
+    # Lean's pretty printer wraps long axiom lists (`[propext,\n Classical.choice,\n Quot.sound]`);
+    # rejoin continuation lines so every `depends on axioms` entry is parsed as one line.
+    logical_lines: list[str] = []
+    pending: str | None = None
     for raw_line in combined_output.splitlines():
         line = raw_line.strip()
+        if pending is not None:
+            pending = f"{pending} {line}"
+            if "]" in line:
+                logical_lines.append(pending)
+                pending = None
+            continue
+        if "depends on axioms:" in line and "[" in line and "]" not in line:
+            pending = line
+            continue
+        logical_lines.append(line)
+    if pending is not None:
+        logical_lines.append(pending)
+
+    for line in logical_lines:
         m_dep = _PRINT_AXIOMS_DEPENDS_RE.match(line)
         if m_dep is not None:
             decl_name = m_dep.group(1)

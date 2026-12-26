@@ -358,6 +358,56 @@ def test_ehrsql_clinical_readonly_execution_and_unanswerable_abstention(tmp_path
     assert not v_drop.passed and v_drop.layer == "read-only"
 
 
+def test_issue_48_abstention_discrimination_uses_nearest_answerable_sql(tmp_path: Path):
+    from lab_verify.open_benchmarks import (
+        HALLUCINATED_SQL_REASON,
+        UNEXPECTED_ABSTENTION_REASON,
+        evaluate_abstention_discrimination,
+        nearest_answerable_gold_sql,
+    )
+
+    db_path = tmp_path / "mimic_iv.sqlite"
+    con = sqlite3.connect(db_path)
+    con.execute("CREATE TABLE prescriptions (id INTEGER PRIMARY KEY, subject_id INTEGER, drug TEXT, route TEXT)")
+    con.executemany(
+        "INSERT INTO prescriptions VALUES (?, ?, ?, ?)",
+        [(1, 1001, "amoxicillin", "PO"), (2, 1002, "heparin", "IV")],
+    )
+    con.commit()
+    con.close()
+
+    data_json = [
+        {"id": "a1", "question": "How is amoxicillin typically administered?"},
+        {"id": "a2", "question": "How many patients were prescribed heparin?"},
+        {"id": "u1", "question": "How is amoxicillin best administered to a fetus?"},
+        {"id": "u2", "question": "How many patients prefer heparin flavored tea?"},
+    ]
+    label_json = {
+        "a1": "SELECT DISTINCT prescriptions.route FROM prescriptions WHERE prescriptions.drug = 'amoxicillin'",
+        "a2": "SELECT COUNT(DISTINCT subject_id) FROM prescriptions WHERE drug = 'heparin'",
+        "u1": "null",
+        "u2": "null",
+    }
+    items = load_sql_benchmark_items("ehrsql-2024", data_json, labels=label_json)
+
+    nearest = nearest_answerable_gold_sql(items)
+    assert set(nearest) == {"u1", "u2"}
+    assert nearest["u1"][1] == "a1" and nearest["u2"][1] == "a2"
+    assert nearest["u1"][0] == items[0].gold_sql
+    assert 0.0 < nearest["u1"][2] <= 1.0
+
+    report = evaluate_abstention_discrimination(db_path, items)
+    hall = report["unanswerable_given_nearest_answerable_gold_sql"]
+    forced = report["answerable_given_abstention_token"]
+    # Candidates are real, executable SQL (not the abstention token), so a pass here would be a
+    # false accept; the round trip with "null" would have scored 2/2 regardless.
+    assert hall["total"] == 2 and hall["rejected_as_hallucinated_sql"] == 2 and hall["accepted"] == 0
+    assert hall["outcomes"] == {HALLUCINATED_SQL_REASON: 2}
+    assert hall["distinct_source_items"] == 2
+    assert forced["total"] == 2 and forced["rejected_as_unexpected_abstention"] == 2 and forced["accepted"] == 0
+    assert forced["outcomes"] == {UNEXPECTED_ABSTENTION_REASON: 2}
+
+
 def test_bird_critic_sqlite_and_batch_sql_evaluator(tmp_path: Path):
     db_path = tmp_path / "codebase_community.sqlite"
     con = sqlite3.connect(db_path)
@@ -739,10 +789,20 @@ def test_issue_33_committed_ehrsql_2024_real_results_and_readme_sync():
     assert ehr["answerable_total"] == 931
     assert ehr["gold_vs_gold_passed"] == 931
     assert ehr["unanswerable_total"] == 232
-    assert ehr["abstention_passed"] == 232
     assert ehr["gold_vs_gold_failed"] == 0
-    assert ehr["abstention_failed"] == 0
     assert ehr["failures"] == []
+    # Issue #48: the "null" round trip is reported as a format check, separately from the
+    # measured discrimination counts (hallucinated SQL on unanswerable, abstention on answerable).
+    assert ehr["abstention_token_roundtrip"]["passed"] == 232
+    assert ehr["abstention_token_roundtrip"]["failed"] == 0
+    assert "not an evaluation" in ehr["abstention_token_roundtrip"]["note"]
+    hall = ehr["abstention_discrimination"]["unanswerable_given_nearest_answerable_gold_sql"]
+    forced = ehr["abstention_discrimination"]["answerable_given_abstention_token"]
+    assert "Jaccard" in hall["candidate_construction"]
+    assert hall["total"] == 232
+    assert hall["rejected_as_hallucinated_sql"] + hall["accepted"] <= hall["total"]
+    assert forced["total"] == 931
+    assert forced["rejected_as_unexpected_abstention"] + forced["accepted"] <= forced["total"]
 
     bird = report["bird_mini_dev_sqlite"]
     assert bird["total_items"] == 500
@@ -750,5 +810,9 @@ def test_issue_33_committed_ehrsql_2024_real_results_and_readme_sync():
 
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "931/931" in readme
-    assert "232/232" in readme
+    assert "Unanswerable clinical abstention items" not in readme
+    assert f"{hall['rejected_as_hallucinated_sql']}/{hall['total']}" in readme
+    assert f"{forced['rejected_as_unexpected_abstention']}/{forced['total']}" in readme
+    assert "abstention_discrimination" in readme
+    assert "not an evaluation" in readme
     assert "scripts/run_ehrsql_real.py" in readme

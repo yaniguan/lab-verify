@@ -27,6 +27,7 @@ from autolab_wire import (  # noqa: E402
     mint_for_compiled_stepbot,
     process_packet,
 )
+from conftest import STEPBOT_ROOT  # noqa: E402
 from lab_verify.mcp_gate import (  # noqa: E402
     LEAN_MCP_SCHEMA_VERSION,
     LeanMcpGate,
@@ -285,7 +286,9 @@ def test_issue_28_unsafe_python_import_and_failed_rehearsal_blocked() -> None:
     assert unsigned_frontier["verification"]["mcp_envelope"] is None
 
 
-def test_issue_28_overnight_frontier_deferral_and_daytime_cosign_release(tmp_path: Path) -> None:
+def test_issue_28_overnight_frontier_deferral_and_daytime_cosign_release(
+    tmp_path: Path, sibling_stepbot
+) -> None:
     shared_secret = "overnight-wire-stepbot-secret"
     supervisor_secret = "overnight-wire-supervisor-secret"
     state_path = tmp_path / "wire_mcp_state.json"
@@ -296,16 +299,10 @@ def test_issue_28_overnight_frontier_deferral_and_daytime_cosign_release(tmp_pat
         check_lean_kernel=False,
         state_path=state_path,
     )
-    stepbot_src = REPO_ROOT.parent / "stepbot" / "src"
+    # Falls back to the inline sample script when the sibling stepbot is absent or unimportable.
     compiled_script = SAMPLE_COMPILED_STEPBOT_PY
-    if stepbot_src.is_dir():
-        if str(stepbot_src) not in sys.path:
-            sys.path.insert(0, str(stepbot_src))
-        from stepbot import compile_file  # type: ignore[import-not-found]
-
-        compiled_script = compile_file(
-            REPO_ROOT.parent / "stepbot" / "examples" / "dilution_series.yaml"
-        )
+    if sibling_stepbot is not None:
+        compiled_script = sibling_stepbot.compile_file(STEPBOT_ROOT / "examples" / "dilution_series.yaml")
 
     expected_sha = compute_protocol_sha256(compiled_script)
 
@@ -396,10 +393,8 @@ def test_issue_28_overnight_frontier_deferral_and_daytime_cosign_release(tmp_pat
     )
 
     # 4. End-to-end dispatch into sibling stepbot.StepbotMcpExecutor when available
-    if stepbot_src.is_dir():
-        from stepbot import StepbotMcpExecutor  # type: ignore[import-not-found]
-
-        executor = StepbotMcpExecutor(
+    if sibling_stepbot is not None:
+        executor = sibling_stepbot.StepbotMcpExecutor(
             secret_key=shared_secret,
             current_deck_epoch=3,
             use_mock=True,

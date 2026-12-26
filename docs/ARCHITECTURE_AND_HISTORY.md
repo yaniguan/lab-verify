@@ -41,7 +41,8 @@ Contains `12` laboratory analytics questions (`qid = 1..12`), each with a verifi
 ### Real Clinical EHRSQL-2024 & Open Benchmark Evaluation (`results/ehrsql_2024_real.json`)
 `scripts/run_ehrsql_real.py` downloads the open **MIMIC-IV Clinical Database Demo v2.2** (`ODbL-1.0`, `17` tables, `317,875` rows) and **EHRSQL-2024** (`CC-BY-4.0`, `1,163` validation items) into gitignored `data/ehrsql_2024/`, builds the clinical SQLite database in pure Python, and evaluates the full validation suite:
 - **EHRSQL-2024 answerable gold-vs-gold**: **`931 / 931` passed** (`0` failures).
-- **EHRSQL-2024 unanswerable abstention**: **`232 / 232` passed**.
+- **EHRSQL-2024 abstention token round trip**: `232 / 232` unanswerable items given `"null"` pass. This only checks that the abstention token is recognised and is not an evaluation.
+- **EHRSQL-2024 measured abstention discrimination**: **`232 / 232`** unanswerable items given the gold SQL of the nearest answerable question are rejected as hallucinated SQL, and **`931 / 931`** answerable items given `"null"` are rejected as unexpected abstention (label-conditioned; see `abstention_discrimination` in the results file).
 - **BIRD Mini-Dev SQLite (`CC-BY-SA-4.0`, `500` items)**: **`500 / 500` passed** static parse, read-only, and join-connectivity audit.
 
 ---

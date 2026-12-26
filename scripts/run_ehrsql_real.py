@@ -10,6 +10,11 @@ Implements a pure-Python cross-platform equivalent of `glee4810/ehrsql-2024/prep
 (running cleanly on Windows and Linux CPU without `sh` or `dask`), executes every answerable validation
 query gold-vs-gold and every unanswerable item with abstention through `lab_verify`, and writes
 `results/ehrsql_2024_real.json`.
+
+The abstention round trip (`"null"` on unanswerable items) only checks that the token is recognised.
+The measured counterpart (`abstention_discrimination`) submits the gold SQL of the nearest answerable
+question for every unanswerable item and the token `"null"` for every answerable item, and counts how
+many are rejected.
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from lab_verify.open_benchmarks import (  # noqa: E402
+    evaluate_abstention_discrimination,
     evaluate_open_sql_batch,
     load_sql_benchmark_items,
 )
@@ -986,6 +992,18 @@ def run_ehrsql_benchmark(
                     }
                 )
 
+    # The "null" round trip above passes for any gate that recognises the abstention token. This
+    # measures discrimination: plausible SQL on unanswerable items, abstention on answerable ones.
+    abstention_discrimination = evaluate_abstention_discrimination(
+        sqlite_path,
+        items,
+        strict_joins=True,
+        allow_cross_join=False,
+        max_vm_steps=max_vm_steps,
+        timeout_s=timeout_s,
+        max_rows=max_rows,
+    )
+
     bird_summary: dict[str, Any] | None = None
     if include_bird_mini_dev:
         bird_jsonl = data_dir / "mini_dev_sqlite.jsonl"
@@ -1036,8 +1054,16 @@ def run_ehrsql_benchmark(
             "gold_vs_gold_ambiguous_limit_ties": ans_ambiguous_gold,
             "gold_vs_gold_failed": len(answerable_items) - ans_passed,
             "unanswerable_total": len(unanswerable_items),
-            "abstention_passed": abs_passed,
-            "abstention_failed": len(unanswerable_items) - abs_passed,
+            "abstention_token_roundtrip": {
+                "note": (
+                    'Each unanswerable item is given the abstention token "null"; this only checks '
+                    "that the token is recognised and is not an evaluation of the gate. See "
+                    "abstention_discrimination for the measured counterpart."
+                ),
+                "passed": abs_passed,
+                "failed": len(unanswerable_items) - abs_passed,
+            },
+            "abstention_discrimination": abstention_discrimination,
             "stopped_by_layer": batch["stopped_by_layer"],
             "failures": failures,
         },
@@ -1107,8 +1133,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"  Answerable gold-vs-gold: {ehr['gold_vs_gold_passed']}/{ehr['answerable_total']} passed "
             f"(LIMIT-cut tie ambiguous_gold={ehr['gold_vs_gold_ambiguous_limit_ties']})"
         )
+        roundtrip = ehr["abstention_token_roundtrip"]
+        hall = ehr["abstention_discrimination"]["unanswerable_given_nearest_answerable_gold_sql"]
+        forced = ehr["abstention_discrimination"]["answerable_given_abstention_token"]
         print(
-            f"  Unanswerable abstention: {ehr['abstention_passed']}/{ehr['unanswerable_total']} passed"
+            f"  Abstention token round trip (not an evaluation): "
+            f"{roundtrip['passed']}/{ehr['unanswerable_total']}"
+        )
+        print(
+            f"  Unanswerable + nearest answerable gold SQL rejected as hallucinated: "
+            f"{hall['rejected_as_hallucinated_sql']}/{hall['total']}"
+        )
+        print(
+            f"  Answerable + abstention token rejected as unexpected abstention: "
+            f"{forced['rejected_as_unexpected_abstention']}/{forced['total']}"
         )
         if ehr["failures"]:
             print(f"  Failures ({len(ehr['failures'])}):")
@@ -1126,7 +1164,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"  Report written to: {args.output} ({report['runtime_seconds']}s)")
 
     ehr = report["ehrsql_2024_valid"]
-    if ehr["gold_vs_gold_failed"] > 0 or ehr["abstention_failed"] > 0:
+    disc = ehr["abstention_discrimination"]
+    if (
+        ehr["gold_vs_gold_failed"] > 0
+        or ehr["abstention_token_roundtrip"]["failed"] > 0
+        or disc["unanswerable_given_nearest_answerable_gold_sql"]["accepted"] > 0
+        or disc["answerable_given_abstention_token"]["accepted"] > 0
+    ):
         return 1
     return 0
 

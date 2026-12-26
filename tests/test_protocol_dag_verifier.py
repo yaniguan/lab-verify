@@ -18,6 +18,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = REPO_ROOT / "src"
+LAB_VERIFY_LEAN_OLEAN = REPO_ROOT / "lean" / ".lake" / "build" / "lib" / "lean" / "LabVerifyLean.olean"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
@@ -688,6 +689,14 @@ def test_150_vector_python_to_lean_batch_tsv_and_eval_parity() -> None:
 
     # 3. Verify >= 100 (`120`) direct Lean 4 `#eval` expressions against `LabVerifyLean.verifyProtocolDAG`
     if lake_bin is not None:
+        # `import LabVerifyLean` needs the built module; an unbuilt `lean/` checkout is a skip, not a failure.
+        if not LAB_VERIFY_LEAN_OLEAN.is_file():
+            if require_live:
+                pytest.fail(f"REQUIRE_LIVE_LEAN=1 set, but {LAB_VERIFY_LEAN_OLEAN} is missing; run `lake build`")
+            pytest.skip(
+                f"{LAB_VERIFY_LEAN_OLEAN.relative_to(REPO_ROOT)} not built; run `cd lean && lake build` "
+                "for the `#eval` parity step"
+            )
         eval_count = 120
         eval_lines = [
             "import LabVerifyLean",

@@ -55,8 +55,35 @@
     "gold_vs_gold_ambiguous_limit_ties": 0,
     "gold_vs_gold_failed": 0,
     "unanswerable_total": 232,
-    "abstention_passed": 232,
-    "abstention_failed": 0,
+    "abstention_token_roundtrip": {
+      "note": "Each unanswerable item is given the abstention token \"null\"; this only checks that the token is recognised and is not an evaluation of the gate. See abstention_discrimination for the measured counterpart.",
+      "passed": 232,
+      "failed": 0
+    },
+    "abstention_discrimination": {
+      "unanswerable_given_nearest_answerable_gold_sql": {
+        "candidate_construction": "for each unanswerable item, the gold SQL of the answerable item with the highest Jaccard similarity of lowercase alphanumeric question tokens (ties: smaller item_id)",
+        "scope": "the gate reads is_unanswerable from the benchmark label; this measures that any parseable SQL answer on a labelled unanswerable item is rejected, not detection of unanswerability from the question text",
+        "total": 232,
+        "rejected_as_hallucinated_sql": 232,
+        "accepted": 0,
+        "outcomes": {
+          "hallucinated SQL on unanswerable clinical question": 232
+        },
+        "distinct_source_items": 137,
+        "question_jaccard_median": 0.25,
+        "question_jaccard_max": 0.5
+      },
+      "answerable_given_abstention_token": {
+        "candidate_construction": "the abstention token \"null\" for every answerable item",
+        "total": 931,
+        "rejected_as_unexpected_abstention": 931,
+        "accepted": 0,
+        "outcomes": {
+          "unexpected abstention on answerable SQL benchmark item": 931
+        }
+      }
+    },
     "stopped_by_layer": {
       "parse": 0,
       "read-only": 0,
@@ -77,5 +104,5 @@
     "failures": [],
     "jsonl_sha256": "926af2a0d1b47e5d0d15a7aa8a34d4721007f4550a881555b6a89496b54a2606"
   },
-  "runtime_seconds": 14.631
+  "runtime_seconds": 21.673
 }
