@@ -67,16 +67,29 @@ _TEMP_STR_RE = re.compile(
 
 VAGUE_QUANTITY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\ba\s+splash(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\bsplashes\s+of\b", re.IGNORECASE),
     re.compile(r"\ba\s+pinch(?:\s+of)?\b", re.IGNORECASE),
     re.compile(r"\ba\s+dash(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\ba\s+dab(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\ba\s+scoop(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\ba\s+spatula\s+tip(?:\s+of)?\b", re.IGNORECASE),
     re.compile(r"\ba\s+few\s+drops(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\bseveral\s+drops(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\b1\s*[-–]\s*2\s+drops(?:\s+of)?\b", re.IGNORECASE),
     re.compile(r"\ba\s+drop\s+or\s+two\b", re.IGNORECASE),
+    re.compile(r"\ba\s+drop\s+of\b", re.IGNORECASE),
     re.compile(r"\bgenerous\s+amount(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\bliberal\s+amount(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\b(?:small|tiny|minimal|trace)\s+amount(?:\s+of)?\b", re.IGNORECASE),
+    re.compile(r"\benough\s+to\s+(?:cover|submerge|wet)\b", re.IGNORECASE),
+    re.compile(r"\bsufficient\s+to\s+(?:cover|submerge)\b", re.IGNORECASE),
+    re.compile(r"\bplenty\s+of\b", re.IGNORECASE),
+    re.compile(r"\bunmeasured\b", re.IGNORECASE),
     re.compile(r"\ba\s+bit\s+of\b", re.IGNORECASE),
     re.compile(r"\ba\s+little\s+bit(?:\s+of)?\b", re.IGNORECASE),
-    re.compile(r"\bsome\s+(?:acid|base|buffer|enzyme|solvent|water|reagent|ethanol|etoh|pbs|dmso)\b", re.IGNORECASE),
+    re.compile(r"\bsome\s+(?:acid|base|buffer|enzyme|solvent|water|reagent|ethanol|etoh|pbs|dmso|thf|hcl|media|medium|lysate|acetone)\b", re.IGNORECASE),
     re.compile(r"\bto\s+taste\b", re.IGNORECASE),
-    re.compile(r"\bas\s+needed\b", re.IGNORECASE),
+    re.compile(r"\bas\s+(?:needed|required)\b", re.IGNORECASE),
     re.compile(r"\bq\.?s\.?\b", re.IGNORECASE),
 )
 
@@ -1167,7 +1180,8 @@ def _canonical_op_name(op: str) -> str:
         "read": "measure",
         "detect": "measure",
     }
-    return aliases.get(op, op if op in STEP_OP_CODES else "incubate")
+    # Fail closed: never silently coerce unknown operations into "incubate".
+    return aliases.get(op, op)
 
 
 def _default_op_duration_s(op: str) -> int:

@@ -721,3 +721,31 @@ def test_150_vector_python_to_lean_batch_tsv_and_eval_parity() -> None:
             for i in range(eval_count):
                 expected = "ALLOW" if py_verdicts[i].passed else f"BLOCK:{py_verdicts[i].layer}"
                 assert raw_eval_out[i] == expected, f"#eval vector {i}: got {raw_eval_out[i]!r}, expected {expected!r}"
+
+
+def test_fail_closed_unknown_op_missing_volume_and_vague_terms() -> None:
+    from lab_verify.llm_dag_compiler import HybridGrammarLLMBackend
+    from lab_verify.protocol_dag import _canonical_op_name, detect_vague_quantity
+
+    # Unknown op must never silently coerce to "incubate"
+    assert _canonical_op_name("nonexistent_robot_op") == "nonexistent_robot_op"
+    assert _canonical_op_name("spin") == "centrifuge"
+
+    # Expanded vague terms aligned with auto-lab catalog/fuzzy_lexicon_v1.json
+    for phrase in (
+        "Add a scoop of NaCl",
+        "Add a spatula tip of catalyst",
+        "Add a dab of oil",
+        "Add a minimal amount of DMSO",
+        "Add enough to submerge the slice",
+        "Add reagent as required",
+        "Add some thf to flask A1",
+    ):
+        assert detect_vague_quantity(phrase) is not None, f"Missed vague phrase: {phrase}"
+
+    # Missing volume on transfer/dispense/aspirate must fail closed instead of fabricating 100/50 uL
+    backend = HybridGrammarLLMBackend()
+    steps = backend._parse_atomic_clause("Transfer buffer to A1", branch_id="main", default_well="plate:A1")
+    assert len(steps) == 1
+    assert steps[0]["volume_nl"] == 0
+    assert steps[0]["vague_quantity"] == "missing_volume"
